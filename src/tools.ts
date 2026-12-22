@@ -460,7 +460,7 @@ export async function updateStoryTool(
   const importValidation = validateGeneratedStory(
     config,
     story.content,
-    args.componentPath
+    story.filePath
   )
 
   const action = await writeStoryFile(config, story, args.componentPath, true, args.dryRun)

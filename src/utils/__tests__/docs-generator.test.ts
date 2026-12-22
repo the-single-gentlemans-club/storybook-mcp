@@ -124,8 +124,11 @@ describe('docs-generator', () => {
   })
 
   it('generates stand-alone MDX when no story is present or planned', async () => {
-    const docs = await generateDocs(makeConfig(), makeAnalysis())
-    expect(docs.content).toContain('<Meta title={"Components/Card"} />')
+    const config = makeConfig()
+    const analysis = makeAnalysis({ library: 'ui' })
+    config.libraries = [{ name: 'ui', path: 'src', storyTitlePrefix: 'Cards & "Tiles"' }]
+    const docs = await generateDocs(config, analysis)
+    expect(docs.content).toContain('<Meta title="Cards &amp; &quot;Tiles&quot;/Card" />')
     expect(docs.content).not.toMatch(/<Canvas|<ArgTypes|\.stories/)
   })
 })

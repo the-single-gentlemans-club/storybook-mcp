@@ -35,12 +35,17 @@ export async function generateDocs(
   let storyPath = plannedStory?.filePath ?? analysis.storyPath
   let availableExports = plannedStory?.stories ?? []
   if (!plannedStory && storyPath) {
-    const target = resolveProjectPath(config.rootDir, storyPath)
-    if (fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) {
-      const source = fs.readFileSync(target, 'utf-8')
-      availableExports = Array.from(source.matchAll(/^export const (\w+)\s*[:=]/gm), match => match[1])
-    } else {
+    // A non-co-located basename match can belong to another component or fall outside the stories glob.
+    if (path.normalize(path.dirname(storyPath)) !== path.normalize(path.dirname(analysis.filePath))) {
       storyPath = undefined
+    } else {
+      const target = resolveProjectPath(config.rootDir, storyPath)
+      if (fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) {
+        const source = fs.readFileSync(target, 'utf-8')
+        availableExports = Array.from(source.matchAll(/^export const (\w+)\s*[:=]/gm), match => match[1])
+      } else {
+        storyPath = undefined
+      }
     }
   }
   const hasExport = (exportName: string) => availableExports.includes(exportName)
@@ -57,9 +62,13 @@ import * as ${storiesImportName} from ${JSON.stringify(storyImport)}
   } else {
     const library = config.libraries.find(lib => lib.name === analysis.library)
     const title = `${library?.storyTitlePrefix || 'Components'}/${name}`
+      .replaceAll('&', '&amp;')
+      .replaceAll('"', '&quot;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
     header = `import { Meta } from '@storybook/addon-docs/blocks'
 
-<Meta title={${JSON.stringify(title)}} />`
+<Meta title="${title}" />`
   }
 
   let content = `${header}

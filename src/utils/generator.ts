@@ -753,7 +753,7 @@ export async function writeStoryFile(
 
   const stat = fs.lstatSync(target, { throwIfNoEntry: false })
   if (stat) {
-    if (!updateExisting || !stat.isFile() || stat.nlink !== 1) return 'skipped'
+    if (updateExisting !== true || !stat.isFile() || stat.nlink !== 1) return 'skipped'
     const lastWrite = getStoryVersions(config.rootDir, story.filePath).at(-1)
     const existing = fs.readFileSync(target)
     if (

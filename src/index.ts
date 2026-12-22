@@ -265,7 +265,7 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
             },
             updateExisting: {
               type: 'boolean',
-              description: 'Update an unedited generated story if its component changed (default: false)',
+              description: 'Regenerate only unedited stories recorded by this generator (default: false)',
             },
             dryRun: {
               type: 'boolean',

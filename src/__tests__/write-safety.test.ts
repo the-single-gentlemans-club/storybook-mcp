@@ -66,6 +66,12 @@ it('does not emit a Canvas for an absent Default in an authored story', async ()
   expect(read('src/Button.mdx')).not.toContain('ButtonStories.Default')
 })
 
+it('does not attach docs to a story discovered only by its basename', async () => {
+  write('stories/Button.stories.tsx', custom)
+  const result = await generateDocsTool(config, { componentPath })
+  expect(result.docs.content).not.toContain('Button.stories')
+})
+
 afterEach(() => {
   fs.rmSync(fixture, { recursive: true, force: true })
 })
@@ -119,6 +125,28 @@ it('updates an unchanged generated file when asked and previews without writing 
 
   expect((await updateStoryTool(config, { componentPath })).written).toBe(true)
   expect(read(storyPath)).toBe(preview.story.content)
+})
+
+it('does not treat a non-boolean overwrite argument as consent', async () => {
+  await generateStoryTool(config, { componentPath, includeInteractive: false })
+  const before = read(storyPath)
+  const args = { componentPath, overwrite: 'false' as unknown as boolean }
+
+  const result = await generateStoryTool(config, args)
+  expect(result.written).toBe(false)
+  expect(read(storyPath)).toBe(before)
+})
+
+it('validates proposed imports relative to the story destination', async () => {
+  const nestedComponent = 'src/forms/Button.tsx'
+  write(nestedComponent, component)
+  write('stories/Button.stories.tsx', custom)
+  const result = await updateStoryTool(config, { componentPath: nestedComponent, dryRun: true })
+
+  expect(result.path).toBe('stories/Button.stories.tsx')
+  expect(result.validation.warnings).not.toContain(
+    "Import '../src/forms/Button' could not be resolved relative to story directory"
+  )
 })
 
 it('rejects components outside the project and symlinked output destinations', async () => {
