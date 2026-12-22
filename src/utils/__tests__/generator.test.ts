@@ -53,7 +53,7 @@ describe('generator', () => {
     expect(story.stories).toContain('Default')
   })
 
-  it('generates variant stories with correct JSX when props have controlOptions', async () => {
+  it('forwards Storybook args to each rendered size and variant', async () => {
     const analysis = makeAnalysis({
       props: [
         { name: 'variant', type: "'solid' | 'outline'", required: false, controlType: 'select', controlOptions: ['solid', 'outline'] },
@@ -66,9 +66,10 @@ describe('generator', () => {
     expect(story.content).toContain('export const Sizes: Story')
     expect(story.content).toContain('export const Variants: Story')
     
-    // JSX should use self-closing tags when component has no children prop
-    expect(story.content).toContain('<Button size="sm" />')
-    expect(story.content).toContain('<Button variant="solid" />')
+    expect(story.content).toMatch(/export const Sizes: Story = \{\s*render: \(args\)/)
+    expect(story.content).toMatch(/export const Variants: Story = \{\s*render: \(args\)/)
+    expect(story.content).toContain('<Button {...args} size={"sm"} />')
+    expect(story.content).toContain('<Button {...args} variant={"solid"} />')
   })
 
   it('generates interactive story for web components', async () => {

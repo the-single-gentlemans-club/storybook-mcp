@@ -25,6 +25,8 @@ The tool analyzes your component's props and maps them to Figma property binding
 
 Internal props are automatically excluded: event handlers (`onClick`, etc.), `className`, `style`, and `ref`.
 
+Existing output files are preserved. Use `dryRun` to inspect the proposed content.
+
 ## Parameters
 
 <ParamField path="componentPath" type="string" required>
@@ -45,10 +47,6 @@ Internal props are automatically excluded: event handlers (`onClick`, etc.), `cl
   <Tip>
     Copy this URL from Figma by right-clicking a component in the canvas and selecting "Copy link".
   </Tip>
-</ParamField>
-
-<ParamField path="overwrite" type="boolean" default="false">
-  Replace an existing `.figma.tsx` file if one already exists
 </ParamField>
 
 <ParamField path="dryRun" type="boolean" default="false">
@@ -78,13 +76,6 @@ Internal props are automatically excluded: event handlers (`onClick`, etc.), `cl
 }
 ```
 
-```json Regenerate existing file
-{
-  "componentPath": "src/components/Button.tsx",
-  "figmaNodeUrl": "https://figma.com/design/abc123/MyDesignSystem?node-id=1%3A2",
-  "overwrite": true
-}
-```
 </CodeGroup>
 
 ## Generated output

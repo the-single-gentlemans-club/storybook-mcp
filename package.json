@@ -56,7 +56,15 @@
     "vitest": "^3.2.4"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=26.15.0 <27"
+  },
+  "peerDependencies": {
+    "storybook": "^11.0.5",
+    "@storybook/react": "^11.0.5"
+  },
+  "peerDependenciesMeta": {
+    "storybook": { "optional": true },
+    "@storybook/react": { "optional": true }
   },
   "keywords": [
     "storybook",

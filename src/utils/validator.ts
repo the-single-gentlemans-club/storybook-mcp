@@ -22,7 +22,7 @@ import type {
 export function validateGeneratedStory(
   config: StorybookMCPConfig,
   storyContent: string,
-  componentPath: string
+  storyPath: string
 ): { valid: boolean; warnings: string[] } {
   const warnings: string[] = []
   const rootDir = config.rootDir
@@ -33,7 +33,7 @@ export function validateGeneratedStory(
   }
 
   // 2. Resolve component imports — check each relative import path
-  const storyDir = path.dirname(path.join(rootDir, componentPath))
+  const storyDir = path.dirname(path.join(rootDir, storyPath))
   const componentImportRe = /import\s+\{[^}]+\}\s+from\s+['"](\.[^'"]+)['"]/g
   const relativeImports = Array.from(storyContent.matchAll(componentImportRe), r => r[1])
   for (const importPath of relativeImports) {
@@ -54,7 +54,6 @@ export function validateGeneratedStory(
   const decoratorChecks: Array<[string, string]> = [
     ['withRouter', 'storybook-addon-remix-react-router'],
     ['msw', 'msw-storybook-addon'],
-    ['userEvent', '@storybook/test'],
   ]
   for (const [token, pkg] of decoratorChecks) {
     if (

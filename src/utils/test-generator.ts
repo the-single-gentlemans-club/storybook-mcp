@@ -4,6 +4,7 @@
  */
 
 import fs from 'node:fs'
+import { createProjectFile } from './project-files.js'
 import path from 'node:path'
 import type { StorybookMCPConfig, ComponentAnalysis } from '../types.js'
 import { toKebabCase } from './scanner.js'
@@ -389,20 +390,7 @@ function buildTestPath(componentPath: string): string {
  */
 export async function writeTestFile(
   config: StorybookMCPConfig,
-  test: GeneratedTest,
-  overwrite: boolean = false
+  test: GeneratedTest
 ): Promise<boolean> {
-  const fullPath = path.join(config.rootDir, test.filePath)
-
-  if (fs.existsSync(fullPath) && !overwrite) {
-    return false
-  }
-
-  const dir = path.dirname(fullPath)
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true })
-  }
-
-  fs.writeFileSync(fullPath, test.content, 'utf-8')
-  return true
+  return createProjectFile(config.rootDir, test.filePath, test.content)
 }

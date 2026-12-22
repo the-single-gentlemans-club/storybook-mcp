@@ -277,7 +277,7 @@ describe('writeCodeConnectFile', () => {
     expect(fs.readFileSync(fullPath, 'utf-8')).toBe('hello figma')
   })
 
-  it('does not overwrite existing file when overwrite=false', async () => {
+  it('does not overwrite an existing file', async () => {
     const tmpConfig = {
       rootDir: tmpDir,
       libraries: []
@@ -293,25 +293,6 @@ describe('writeCodeConnectFile', () => {
     })
     expect(written).toBe(false)
     expect(fs.readFileSync(fullPath, 'utf-8')).toBe('original content')
-  })
-
-  it('overwrites existing file when overwrite=true', async () => {
-    const tmpConfig = {
-      rootDir: tmpDir,
-      libraries: []
-    } as unknown as Parameters<typeof writeCodeConnectFile>[0]
-    const filePath = 'src/Button.figma.tsx'
-    const fullPath = path.join(tmpDir, filePath)
-    fs.mkdirSync(path.dirname(fullPath), { recursive: true })
-    fs.writeFileSync(fullPath, 'original content')
-
-    const written = await writeCodeConnectFile(
-      tmpConfig,
-      { content: 'new content', filePath },
-      true
-    )
-    expect(written).toBe(true)
-    expect(fs.readFileSync(fullPath, 'utf-8')).toBe('new content')
   })
 
   it('creates intermediate directories if needed', async () => {

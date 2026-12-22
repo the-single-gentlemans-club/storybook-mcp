@@ -4,6 +4,7 @@
  */
 
 import fs from 'node:fs'
+import { resolveProjectPath } from './project-files.js'
 import path from 'node:path'
 import fg from 'fast-glob'
 import type {
@@ -44,7 +45,7 @@ export async function scanComponents(
       continue
     }
 
-    const libPath = path.join(config.rootDir, lib.path)
+    const libPath = resolveProjectPath(config.rootDir, lib.path)
 
     if (!fs.existsSync(libPath)) {
       continue
@@ -54,10 +55,12 @@ export async function scanComponents(
     const componentFiles = await fg(config.componentPatterns, {
       cwd: libPath,
       ignore: config.excludePatterns,
+      followSymbolicLinks: false,
       absolute: false
     })
 
     for (const file of componentFiles) {
+      if (!isComponentSource(file)) continue
       const fullPath = path.join(lib.path, file)
       const componentName = extractComponentName(file)
 
@@ -86,6 +89,11 @@ export async function scanComponents(
   return components.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+export function isComponentSource(filePath: string): boolean {
+  return /\.[jt]sx?$/i.test(filePath) &&
+    !/\.(?:stories|test|spec|ct|figma|d)\.[jt]sx?$/i.test(filePath)
+}
+
 /**
  * Analyze a component to extract props, dependencies, etc.
  */
@@ -93,9 +101,12 @@ export async function analyzeComponent(
   config: StorybookMCPConfig,
   componentPath: string
 ): Promise<ComponentAnalysis> {
-  const fullPath = path.join(config.rootDir, componentPath)
+  if (!isComponentSource(componentPath)) {
+    throw new FileSystemError('Expected a component source file', ErrorCode.INVALID_PATH, componentPath)
+  }
+  const fullPath = resolveProjectPath(config.rootDir, componentPath)
 
-  if (!fs.existsSync(fullPath)) {
+  if (!fs.lstatSync(fullPath, { throwIfNoEntry: false })?.isFile()) {
     throw new FileSystemError(
       `Component not found: ${componentPath}`,
       ErrorCode.COMPONENT_NOT_FOUND,

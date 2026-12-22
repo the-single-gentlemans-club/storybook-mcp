@@ -7,9 +7,7 @@
  * 2. package.json "storybook-mcp" field
  * 3. Command line arguments
  *
- * On startup, automatically syncs components:
- * - Creates missing stories, tests, and docs
- * - Updates existing files when components change
+ * Writes only when invoked with an explicit generation or setup option.
  */
 
 import fs from 'node:fs'
@@ -19,11 +17,11 @@ import type { StorybookMCPConfig } from './types.js'
 import { DEFAULT_CONFIG } from './types.js'
 import {
   initializeComponents,
-  startFileWatcher,
-  removeScaffoldConflicts
+  startFileWatcher
 } from './utils/initializer.js'
 import { runSetup } from './utils/setup.js'
 import { runPreflight } from './utils/preflight.js'
+import { createProjectFile } from './utils/project-files.js'
 
 /**
  * Load environment variables from .env and .env.local files in the project directory.
@@ -79,17 +77,8 @@ function loadEnvFiles(cwd: string): void {
 /**
  * Serialize config to storybook-mcp.config.json.
  * Only writes user-facing fields — never rootDir (always CWD at runtime).
- * @param configPath  Absolute path to the config file
- * @param config      Resolved config object
- * @param overwrite   If false (default), skips if the file already exists
  */
-function writeConfigFile(
-  configPath: string,
-  config: StorybookMCPConfig,
-  overwrite = false
-): boolean {
-  if (!overwrite && fs.existsSync(configPath)) return false
-
+function writeConfigFile(config: StorybookMCPConfig): boolean {
   // Build the persisted object — only the fields a user would want to edit
   const persisted: Record<string, unknown> = {
     framework: config.framework,
@@ -108,12 +97,11 @@ function writeConfigFile(
   if (config.templatesDir) persisted.templatesDir = config.templatesDir
 
   try {
-    fs.writeFileSync(
-      configPath,
-      JSON.stringify(persisted, null, 2) + '\n',
-      'utf-8'
+    return createProjectFile(
+      config.rootDir,
+      'storybook-mcp.config.json',
+      JSON.stringify(persisted, null, 2) + '\n'
     )
-    return true
   } catch (err) {
     console.error(
       `[storybook-mcp] Warning: could not write config file: ${err}`
@@ -124,7 +112,6 @@ function writeConfigFile(
 
 // Parse CLI arguments
 function parseArgs(): {
-  skipInit: boolean
   noPreflight: boolean
   dryRun: boolean
   initOnly: boolean
@@ -135,7 +122,7 @@ function parseArgs(): {
   help: boolean
   setup: boolean
   force: boolean
-  noWatch: boolean
+  watch: boolean
   cleanupOnly: boolean
   libName?: string
 } {
@@ -149,7 +136,6 @@ function parseArgs(): {
   }
 
   return {
-    skipInit: args.includes('--skip-init'),
     noPreflight: args.includes('--no-preflight'),
     dryRun: args.includes('--dry-run'),
     initOnly: args.includes('--init-only'),
@@ -160,7 +146,7 @@ function parseArgs(): {
     help: args.includes('--help') || args.includes('-h'),
     setup: args.includes('--setup'),
     force: args.includes('--force'),
-    noWatch: args.includes('--no-watch'),
+    watch: args.includes('--watch'),
     cleanupOnly: args.includes('--cleanup-only'),
     libName
   }
@@ -182,16 +168,13 @@ SETUP (run first for new projects):
 
 OPTIONS:
   --init-only     Generate files and exit (no MCP server)
-  --cleanup-only  Remove Storybook scaffold files that conflict with generated stories, then exit
   --dry-run       Show what would be created without writing files
-  --skip-init     Skip initial component sync
   --no-preflight  Skip Storybook/npm dependency checks (automation / smoke tests)
   --no-stories    Don't generate story files
   --no-tests      Don't generate test files  
   --no-docs       Don't generate MDX docs
-  --no-update     Don't update existing files
-  --no-watch      Disable background file watching (watcher is on by default)
-  --force         Overwrite existing files
+  --no-update     Create missing files only during sync or watch
+  --watch         Opt in to generating files when component sources change
   -h, --help      Show this help message
 
 CONFIGURATION:
@@ -224,18 +207,9 @@ async function main() {
     process.exit(0)
   }
 
-  // Handle --cleanup-only: remove scaffold conflicts and exit (used as prestorybook script)
   if (args.cleanupOnly) {
-    const removed = await removeScaffoldConflicts(cwd)
-    if (removed.length > 0) {
-      console.error(
-        `[storybook-mcp] Removed ${removed.length} scaffold file(s) that conflicted with generated stories:`
-      )
-      for (const f of removed) {
-        console.error(`  - ${f}`)
-      }
-    }
-    process.exit(0)
+    console.error('[storybook-mcp] --cleanup-only was removed. Remove any prestorybook script that invokes it and resolve duplicate story IDs by hand.')
+    process.exit(1)
   }
 
   // Handle --setup command
@@ -249,14 +223,9 @@ async function main() {
     // After setup, generate storybook-mcp.config.json with detected values
     if (!args.dryRun) {
       const detectedConfig = await autoDetectConfig(cwd)
-      const configPath = path.join(cwd, 'storybook-mcp.config.json')
-      const existed = fs.existsSync(configPath)
-      const written = writeConfigFile(configPath, detectedConfig, true) // always overwrite during --setup
-      if (written) {
+      if (writeConfigFile(detectedConfig)) {
         console.error(
-          existed
-            ? `[storybook-mcp] Updated storybook-mcp.config.json with detected values`
-            : `[storybook-mcp] Created storybook-mcp.config.json — review and commit this file`
+          `[storybook-mcp] Created storybook-mcp.config.json — review and commit this file`
         )
       }
     }
@@ -316,8 +285,7 @@ This will:
   • Add storybook scripts to package.json
   • Detect your framework (Chakra, shadcn, etc.)
 
-For Nx monorepos, use:
-  npx nx g @nx/storybook:configuration <project-name>
+For Nx monorepos, configure Storybook 11 for the target library first.
 
 Use --setup --dry-run to preview without writing files.
 `)
@@ -335,8 +303,8 @@ Use --setup --dry-run to preview without writing files.
     const configFile = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
     config = {
       ...DEFAULT_CONFIG,
-      rootDir: cwd,
-      ...configFile
+      ...configFile,
+      rootDir: cwd
     } as StorybookMCPConfig
     console.error(`[storybook-mcp] Loaded config from ${configPath}`)
   } else if (fs.existsSync(packagePath)) {
@@ -345,33 +313,15 @@ Use --setup --dry-run to preview without writing files.
     if (pkg['storybook-mcp']) {
       config = {
         ...DEFAULT_CONFIG,
-        rootDir: cwd,
-        ...pkg['storybook-mcp']
+        ...pkg['storybook-mcp'],
+        rootDir: cwd
       } as StorybookMCPConfig
       console.error(`[storybook-mcp] Loaded config from package.json`)
-      // Migrate package.json config to its own file
-      if (writeConfigFile(configPath, config)) {
-        console.error(
-          `[storybook-mcp] Created storybook-mcp.config.json (migrated from package.json) — review and commit this file`
-        )
-      }
     } else {
-      // Use default config with auto-detection
       config = await autoDetectConfig(cwd)
-      if (writeConfigFile(configPath, config)) {
-        console.error(
-          `[storybook-mcp] Created storybook-mcp.config.json with auto-detected values — review and commit this file`
-        )
-      }
     }
   } else {
-    // Use default config with auto-detection
     config = await autoDetectConfig(cwd)
-    if (writeConfigFile(configPath, config)) {
-      console.error(
-        `[storybook-mcp] Created storybook-mcp.config.json with auto-detected values — review and commit this file`
-      )
-    }
   }
 
   // Validate config
@@ -386,11 +336,6 @@ Use --setup --dry-run to preview without writing files.
   console.error(
     `[storybook-mcp] Libraries: ${config.libraries.map(l => l.name).join(', ')}`
   )
-
-  // Ensure the prestorybook script exists in package.json so scaffold cleanup
-  // runs automatically every time `npm run storybook` is invoked, without any
-  // user action required.
-  ensurePrestorybookScript(cwd)
 
   // Run preflight checks (optional — skipped for smoke/automation fixtures)
   if (!args.noPreflight) {
@@ -412,14 +357,14 @@ Use --setup --dry-run to preview without writing files.
     }
   }
 
-  // Run initialization unless skipped
-  if (!args.skipInit) {
+  if (args.initOnly || args.dryRun) {
     console.error(`[storybook-mcp] Running component sync...`)
 
     const initResult = await initializeComponents(config, {
       generateStories: !args.noStories,
       generateTests: !args.noTests,
       generateDocs: !args.noDocs,
+      library: args.libName,
       updateExisting: !args.noUpdate,
       dryRun: args.dryRun
     })
@@ -434,70 +379,24 @@ Use --setup --dry-run to preview without writing files.
       )
     }
 
-    // If init-only mode, exit after initialization
-    if (args.initOnly) {
-      console.error(
-        `[storybook-mcp] Initialization complete. Exiting (--init-only mode).`
-      )
-      process.exit(0)
-    }
-  } else {
-    console.error(`[storybook-mcp] Skipping initialization (--skip-init)`)
+    return
   }
 
-  // Start background file watcher unless disabled or dry-run
-  let stopWatcher: (() => void) | null = null
-  if (!args.noWatch && !args.dryRun) {
-    stopWatcher = startFileWatcher(config, {
-      generateStories: !args.noStories,
-      generateTests: !args.noTests,
-      generateDocs: !args.noDocs
-    })
-  } else if (args.noWatch) {
-    console.error(`[storybook-mcp] File watching disabled (--no-watch)`)
-  }
-
-  // Ensure watcher is cleaned up on process exit
-  const cleanup = () => {
-    if (stopWatcher) {
-      stopWatcher()
-      stopWatcher = null
-    }
-  }
-  process.once('SIGINT', () => {
-    cleanup()
-    process.exit(0)
-  })
-  process.once('SIGTERM', () => {
-    cleanup()
-    process.exit(0)
-  })
-  process.once('exit', cleanup)
+  const stopWatcher = args.watch
+    ? startFileWatcher(config, {
+        generateStories: !args.noStories,
+        generateTests: !args.noTests,
+        generateDocs: !args.noDocs,
+        updateExisting: !args.noUpdate
+      })
+    : undefined
 
   console.error(`[storybook-mcp] Starting MCP server...`)
-  await runServer(config)
-  cleanup()
-}
-
-/**
- * Inject a `prestorybook` script into the consumer's package.json if one doesn't
- * already exist. This ensures scaffold file cleanup runs automatically every time
- * the consumer runs `npm run storybook`, with no manual action required.
- */
-function ensurePrestorybookScript(rootDir: string): void {
-  const pkgPath = path.join(rootDir, 'package.json')
-  if (!fs.existsSync(pkgPath)) return
   try {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'))
-    if (!pkg.scripts) return // no scripts block — nothing to hook into
-    if (pkg.scripts.prestorybook) return // already set, don't overwrite
-    pkg.scripts.prestorybook = 'npx forgekit-storybook-mcp --cleanup-only'
-    fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
-    console.error(
-      `[storybook-mcp] Added "prestorybook" script to package.json — scaffold cleanup will now run automatically before Storybook starts`
-    )
-  } catch {
-    // Non-fatal — if we can't write, just skip
+    await runServer(config, stopWatcher)
+  } catch (error) {
+    stopWatcher?.()
+    throw error
   }
 }
 

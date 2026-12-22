@@ -7,7 +7,7 @@
  *  - UI framework: Chakra, shadcn, Tamagui, Gluestack, vanilla
  *  - Next.js: presence of `next` in deps + a `next.config.{js,ts,mjs,cjs}`
  *
- * Storybook 10 is the supported floor. The Storybook framework package is
+ * The Storybook 11 framework package is
  * chosen as follows:
  *  - Next.js project           → @storybook/nextjs
  *  - Tamagui (no Next.js)      → @storybook/react-webpack5
@@ -16,6 +16,9 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { DEFAULT_STORYBOOK_VERSION } from './constants.js'
+import { isSupportedStorybook } from './storybook-version.js'
+import { createProjectFile, replaceProjectFile, resolveProjectPath } from './project-files.js'
 
 // ===========================================
 // Types
@@ -327,12 +330,8 @@ function generateMainTs(config: SetupConfig): string {
   const { projectType, framework, isNextjs } = config
   const frameworkPackage = getFrameworkPackage(framework, isNextjs)
 
-  // Storybook 10: docs and a11y addons are still installed/declared explicitly
-  // even though essentials/interactions are bundled into the main package.
   const addons = ['@storybook/addon-docs', '@storybook/addon-a11y']
 
-  // Stories glob — Storybook 10 prefers the combined `mdx | stories.*` form
-  // so MDX docs and CSF stories are picked up by the same pattern.
   const storiesGlob =
     projectType === 'nx'
       ? ['../libs/**/src/**/*.@(mdx|stories.@(js|jsx|ts|tsx))']
@@ -570,24 +569,12 @@ export default preview;
 interface PackageScripts {
   storybook: string
   'build-storybook': string
-  'test-storybook': string
-  /** Optional lifecycle hook — injected so scaffold cleanup runs before Storybook */
-  prestorybook?: string
 }
 
-function getScripts(config: SetupConfig): PackageScripts {
-  if (config.projectType === 'nx' && config.nxLibName) {
-    return {
-      storybook: `nx storybook ${config.nxLibName}`,
-      'build-storybook': `nx build-storybook ${config.nxLibName}`,
-      'test-storybook': 'test-storybook'
-    }
-  }
-
+function getScripts(): PackageScripts {
   return {
     storybook: 'storybook dev -p 6006',
-    'build-storybook': 'storybook build',
-    'test-storybook': 'test-storybook'
+    'build-storybook': 'storybook build'
   }
 }
 
@@ -602,43 +589,24 @@ interface Dependencies {
 }
 
 /**
- * Build the dependency list, using the detected Storybook version when present.
- *
- * Behaviour:
- *  - If a Storybook ≥10 install is detected (node_modules or package.json),
- *    pin all @storybook packages to that exact range (`^10.3.1` style).
- *  - If a Storybook <10 install is detected, emit an upgrade notice and pin
- *    to the default 10.x range.
- *  - If nothing is detected, pin to the default 10.x range silently.
+ * Recommend matching Storybook 11 packages at or above the supported floor.
  */
 function getDependencies(config: SetupConfig): Dependencies {
   const { framework, isNextjs, detectedVersion } = config
   const notices: string[] = []
 
-  // Default fallback range
-  let range = '^10.0.0'
-
-  if (detectedVersion) {
-    const major = parseInt(detectedVersion.split('.')[0], 10)
-    if (major >= 10) {
-      range = `^${detectedVersion}`
-    } else {
-      notices.push(
-        `Detected storybook@${detectedVersion} — please upgrade to v10. ` +
-          `Run: npx storybook@latest upgrade`
-      )
-    }
+  const range = `^${detectedVersion && isSupportedStorybook(detectedVersion) ? detectedVersion : DEFAULT_STORYBOOK_VERSION}`
+  if (detectedVersion && !isSupportedStorybook(detectedVersion)) {
+    notices.push(
+      `Detected storybook@${detectedVersion} — use Storybook ${DEFAULT_STORYBOOK_VERSION} or later in 11.x.`
+    )
   }
 
-  // Storybook 10.x — addons (essentials, interactions, blocks) are bundled into
-  // the main `storybook` package. We still install separate addon packages for
-  // docs and a11y, plus the framework package and react integration.
   const dev: string[] = [
     `storybook@${range}`,
     `@storybook/react@${range}`,
     `@storybook/addon-docs@${range}`,
-    `@storybook/addon-a11y@${range}`,
-    '@storybook/test-runner@^0.24.0'
+    `@storybook/addon-a11y@${range}`
   ]
 
   // Framework package — Next.js wins when present.
@@ -648,10 +616,6 @@ function getDependencies(config: SetupConfig): Dependencies {
     dev.push(`@storybook/react-webpack5@${range}`)
   } else {
     dev.push(`@storybook/react-vite@${range}`)
-  }
-
-  if (config.projectType === 'nx') {
-    dev.push('@nx/storybook@latest')
   }
 
   return { dev, prod: [], notices }
@@ -716,10 +680,6 @@ export async function runSetup(
   // Nx: guide user through Nx generator instead of writing files
   if (projectType === 'nx') {
     const targetLib = nxLibName || '<project-name>'
-    const nxStorybookInstalled = fs.existsSync(
-      path.join(rootDir, 'node_modules', '@nx', 'storybook')
-    )
-
     const libBasePath = nxLibName ? resolveNxLibPath(rootDir, nxLibName) : null
     const libStorybookDir = libBasePath
       ? path.join(rootDir, libBasePath, '.storybook')
@@ -732,33 +692,7 @@ export async function runSetup(
       console.log(`     Config: ${libBasePath}/.storybook/`)
       console.log('')
     } else {
-      console.log(
-        '  📋 Nx monorepo detected — use the Nx Storybook generator for proper setup:\n'
-      )
-
-      let step = 1
-      if (!nxStorybookInstalled) {
-        console.log(`  ${step++}. Install @nx/storybook:`)
-        console.log(`     npm install -D @nx/storybook@latest`)
-        console.log('')
-      }
-      console.log(`  ${step++}. Generate Storybook configuration:`)
-      console.log(`     npx nx g @nx/storybook:configuration ${targetLib}`)
-      console.log('')
-
-      const createdPath = libBasePath || `libs/${targetLib}`
-      console.log('  This creates:')
-      console.log(`     • ${createdPath}/.storybook/main.ts`)
-      console.log(`     • ${createdPath}/.storybook/preview.tsx`)
-      console.log(`     • storybook + build-storybook targets in project.json`)
-      console.log('')
-
-      console.log(`  ${step++}. Install remaining Storybook packages:`)
-      console.log(`     npm install -D ${result.dependencies.dev.join(' ')}`)
-      console.log('')
-      console.log(`  ${step}. Run Storybook:`)
-      console.log(`     npx nx storybook ${targetLib}`)
-      console.log('')
+      console.log(`  Set up a Storybook 11 configuration for ${targetLib} first. Automatic Nx setup is not supported.`)
     }
 
     if (result.dependencies.notices.length > 0) {
@@ -773,7 +707,20 @@ export async function runSetup(
   }
 
   // Standard project — write .storybook/{main.ts, preview.tsx}
-  const storybookDir = path.join(rootDir, '.storybook')
+  const storybookDir = resolveProjectPath(rootDir, '.storybook')
+  const legacyPreviews = ['preview.ts', 'preview.js']
+    .map(file => `.storybook/${file}`)
+    .filter(file => fs.existsSync(path.join(rootDir, file)))
+
+  if (force) {
+    for (const file of legacyPreviews) {
+      const source = resolveProjectPath(rootDir, file)
+      const backup = resolveProjectPath(rootDir, `${file}.bak`)
+      if (!fs.lstatSync(source).isFile() || fs.existsSync(backup)) {
+        throw new Error(`Cannot back up ${file} to ${file}.bak. Move the existing file or backup manually.`)
+      }
+    }
+  }
 
   if (!fs.existsSync(storybookDir)) {
     if (!dryRun) fs.mkdirSync(storybookDir, { recursive: true })
@@ -784,7 +731,10 @@ export async function runSetup(
   const mainPath = path.join(storybookDir, 'main.ts')
   const mainExists = fs.existsSync(mainPath)
   if (!mainExists || force) {
-    if (!dryRun) fs.writeFileSync(mainPath, generateMainTs(config))
+    if (!dryRun) {
+      if (force) replaceProjectFile(rootDir, '.storybook/main.ts', generateMainTs(config))
+      else createProjectFile(rootDir, '.storybook/main.ts', generateMainTs(config))
+    }
     result.filesCreated.push('.storybook/main.ts')
     console.log(
       `  📄 ${mainExists ? 'Overwrote' : 'Created'} .storybook/main.ts`
@@ -799,45 +749,30 @@ export async function runSetup(
   // leave duplicates behind. preflight prefers preview.ts over preview.tsx,
   // so a stale .ts would silently shadow freshly written .tsx content.
   const previewPath = path.join(storybookDir, 'preview.tsx')
-  const legacyPreviewTs = path.join(storybookDir, 'preview.ts')
-  const legacyPreviewJs = path.join(storybookDir, 'preview.js')
   const previewExists = fs.existsSync(previewPath)
-  const legacyTsExists = fs.existsSync(legacyPreviewTs)
-  const legacyJsExists = fs.existsSync(legacyPreviewJs)
-  const anyPreviewExists = previewExists || legacyTsExists || legacyJsExists
+  const anyPreviewExists = previewExists || legacyPreviews.length > 0
 
   if (!anyPreviewExists || force) {
     if (!dryRun) {
-      if (legacyTsExists) {
-        const backupPath = path.join(storybookDir, 'preview.ts.bak')
-        fs.renameSync(legacyPreviewTs, backupPath)
-        result.filesRenamed.push(
-          '.storybook/preview.ts → .storybook/preview.ts.bak'
-        )
-        console.log(
-          `  📦 Renamed legacy .storybook/preview.ts → preview.ts.bak`
-        )
+      for (const file of legacyPreviews) {
+        const source = resolveProjectPath(rootDir, file)
+        const backup = resolveProjectPath(rootDir, `${file}.bak`)
+        fs.linkSync(source, backup)
+        fs.unlinkSync(source)
+        result.filesRenamed.push(`${file} → ${file}.bak`)
+        console.log(`  📦 Renamed legacy ${file} → ${file}.bak`)
       }
-      if (legacyJsExists) {
-        const backupPath = path.join(storybookDir, 'preview.js.bak')
-        fs.renameSync(legacyPreviewJs, backupPath)
-        result.filesRenamed.push(
-          '.storybook/preview.js → .storybook/preview.js.bak'
-        )
-        console.log(
-          `  📦 Renamed legacy .storybook/preview.js → preview.js.bak`
-        )
-      }
-      fs.writeFileSync(previewPath, generatePreviewTs(config))
+      if (force) replaceProjectFile(rootDir, '.storybook/preview.tsx', generatePreviewTs(config))
+      else createProjectFile(rootDir, '.storybook/preview.tsx', generatePreviewTs(config))
     }
     result.filesCreated.push('.storybook/preview.tsx')
     console.log(
       `  📄 ${previewExists ? 'Overwrote' : 'Created'} .storybook/preview.tsx`
     )
-  } else if (legacyTsExists || legacyJsExists) {
-    const legacy = legacyTsExists ? 'preview.ts' : 'preview.js'
+  } else if (legacyPreviews.length > 0) {
+    const legacy = legacyPreviews[0]
     console.log(
-      `  ⚠️  Found legacy .storybook/${legacy} — Storybook would load it instead of preview.tsx`
+      `  ⚠️  Found legacy ${legacy} — Storybook would load it instead of preview.tsx`
     )
     console.log(
       `      Re-run with --force to back it up to ${legacy}.bak and write a fresh preview.tsx`
@@ -852,7 +787,7 @@ export async function runSetup(
   const packagePath = path.join(rootDir, 'package.json')
   if (fs.existsSync(packagePath)) {
     const pkg = JSON.parse(fs.readFileSync(packagePath, 'utf-8'))
-    const scripts = getScripts(config)
+    const scripts = getScripts()
     const scriptsToAdd: string[] = []
     pkg.scripts = pkg.scripts || {}
 
@@ -865,7 +800,7 @@ export async function runSetup(
 
     if (scriptsToAdd.length > 0) {
       if (!dryRun) {
-        fs.writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + '\n')
+        replaceProjectFile(rootDir, 'package.json', JSON.stringify(pkg, null, 2) + '\n')
       }
       result.scriptsAdded = scriptsToAdd
       console.log(
