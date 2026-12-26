@@ -7,13 +7,13 @@ description: 'Complete installation guide for Storybook MCP'
 
 <CardGroup cols={2}>
   <Card title="Node.js" icon="node-js">
-    Node.js 18.x or higher
+    Node.js 26.x (26.15.0 or newer)
   </Card>
   <Card title="React" icon="react">
     React 18+ with React DOM
   </Card>
   <Card title="Storybook" icon="book">
-    Storybook 10+ (earlier versions not supported)
+    Storybook 11.x (11.0.5 or newer) (earlier versions not supported)
   </Card>
   <Card title="Package Manager" icon="box">
     npm, pnpm, yarn, or bun
@@ -23,14 +23,14 @@ description: 'Complete installation guide for Storybook MCP'
 ## Install Storybook First
 
 <Warning>
-  Storybook MCP requires Storybook 10+. Install or upgrade Storybook before installing the MCP.
+  Storybook MCP requires Storybook 11.x (11.0.5 or newer). Install or upgrade Storybook before installing the MCP.
 </Warning>
 
 <Steps>
   <Step title="Initialize Storybook">
     If you don't have Storybook yet:
     ```bash
-    npx storybook@latest init
+    npx storybook@11 init
     ```
     This will:
     - Install Storybook packages
@@ -44,7 +44,7 @@ description: 'Complete installation guide for Storybook MCP'
     ```bash
     npm list storybook
     ```
-    Should show `storybook@10.x.x` or higher
+    Should show `storybook@11.x.x` (11.0.5 or newer)
   </Step>
 
   <Step title="Test Storybook">
@@ -97,9 +97,6 @@ bun add forgekit-storybook-mcp
     # Accessibility testing
     npm i -D @storybook/addon-a11y
 
-    # Interaction testing
-    npm i -D @storybook/addon-interactions
-
     # MSW for API mocking
     npm i -D msw msw-storybook-addon
     ```
@@ -141,12 +138,12 @@ Expected output:
 
 <AccordionGroup>
   <Accordion icon="triangle-exclamation" title="Storybook version too old">
-    **Error:** "Storybook 10+ required"
+    **Error:** "Storybook 11.x (11.0.5 or newer) required"
 
     **Solution:**
     ```bash
     # Upgrade Storybook
-    npx storybook@latest upgrade
+    npx storybook@11 upgrade
     ```
   </Accordion>
 

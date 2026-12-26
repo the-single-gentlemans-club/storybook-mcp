@@ -40,7 +40,7 @@ export interface StorybookMCPConfig {
   templatesDir?: string
 
   /** Storybook version */
-  storybookVersion?: 10
+  storybookVersion?: 11
 }
 
 export interface LibraryConfig {
@@ -321,7 +321,7 @@ export interface GetTemplateResponse {
 // Default Configuration
 // ===========================================
 
-export const DEFAULT_CONFIG: Partial<StorybookMCPConfig> = {
+export const DEFAULT_CONFIG = {
   storyFilePattern: '**/*.stories.{ts,tsx}',
   componentPatterns: [
     '**/src/**/*.tsx',
@@ -336,5 +336,5 @@ export const DEFAULT_CONFIG: Partial<StorybookMCPConfig> = {
     '**/build/**',
     '**/.storybook/**'
   ],
-  storybookVersion: 10
-}
+  storybookVersion: 11
+} satisfies Partial<StorybookMCPConfig>

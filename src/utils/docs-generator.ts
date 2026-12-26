@@ -12,6 +12,7 @@ import type {
 } from '../types.js'
 import { toKebabCase } from './scanner.js'
 import { FILE_EXTENSIONS } from './constants.js'
+import { createProjectFile, resolveProjectPath } from './project-files.js'
 
 export interface GeneratedDocs {
   content: string
@@ -24,30 +25,53 @@ export interface GeneratedDocs {
 export async function generateDocs(
   config: StorybookMCPConfig,
   analysis: ComponentAnalysis,
-  /** Names of story exports that actually exist in the story file.
-   * When provided, Canvas blocks are only emitted for exports that are
-   * present in this list, preventing broken `of={}` references.
-   * When omitted, Canvas blocks are emitted based on analysis alone. */
-  availableExports?: string[]
+  plannedStory?: { filePath: string; stories: string[] }
 ): Promise<GeneratedDocs> {
   const { name, props, dependencies } = analysis
   const kebabName = toKebabCase(name)
   const docsPath = buildDocsPath(analysis.filePath)
 
-  /** Returns true when the story export `exportName` is safe to reference. */
-  const hasExport = (exportName: string): boolean =>
-    availableExports === undefined || availableExports.includes(exportName)
-
   const storiesImportName = `${name}Stories`
-  const storiesFileName = path.basename(
-    analysis.filePath,
-    path.extname(analysis.filePath)
-  )
+  let storyPath = plannedStory?.filePath ?? analysis.storyPath
+  let availableExports = plannedStory?.stories ?? []
+  if (!plannedStory && storyPath) {
+    // A non-co-located basename match can belong to another component or fall outside the stories glob.
+    if (path.normalize(path.dirname(storyPath)) !== path.normalize(path.dirname(analysis.filePath))) {
+      storyPath = undefined
+    } else {
+      const target = resolveProjectPath(config.rootDir, storyPath)
+      if (fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) {
+        const source = fs.readFileSync(target, 'utf-8')
+        availableExports = Array.from(source.matchAll(/^export const (\w+)\s*[:=]/gm), match => match[1])
+      } else {
+        storyPath = undefined
+      }
+    }
+  }
+  const hasExport = (exportName: string) => availableExports.includes(exportName)
+  let header: string
+  if (storyPath) {
+    const relativeStory = path.relative(path.dirname(docsPath), storyPath)
+      .replaceAll(path.sep, '/')
+      .replace(/\.[jt]sx?$/, '')
+    const storyImport = relativeStory.startsWith('../') ? relativeStory : `./${relativeStory}`
+    header = `import { Canvas, Meta, ArgTypes } from '@storybook/addon-docs/blocks'
+import * as ${storiesImportName} from ${JSON.stringify(storyImport)}
 
-  let content = `import { Canvas, Meta, ArgTypes } from '@storybook/blocks'
-import * as ${storiesImportName} from './${storiesFileName}.stories'
+<Meta of={${storiesImportName}} />`
+  } else {
+    const library = config.libraries.find(lib => lib.name === analysis.library)
+    const title = `${library?.storyTitlePrefix || 'Components'}/${name}`
+      .replaceAll('&', '&amp;')
+      .replaceAll('"', '&quot;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+    header = `import { Meta } from '@storybook/addon-docs/blocks'
 
-<Meta of={${storiesImportName}} />
+<Meta title="${title}" />`
+  }
+
+  let content = `${header}
 
 # ${name}
 
@@ -57,7 +81,7 @@ ${generateDescription(name, props, dependencies)}
 
 ### Basic Example
 
-<Canvas of={${name}Stories.Default} />
+${hasExport('Default') ? `<Canvas of={${name}Stories.Default} />` : ''}
 
 \`\`\`tsx
 <${name}${generateExampleProps(props)}>
@@ -102,7 +126,7 @@ ${sizeProp.controlOptions.map(s => `<${name} size="${s}">${s}</${name}>`).join('
   content += `
 ## Props
 
-<ArgTypes of={${storiesImportName}} />
+${storyPath ? `<ArgTypes of={${storiesImportName}} />` : ''}
 
 ${generatePropsTable(props)}
 `
@@ -575,20 +599,7 @@ function buildDocsPath(componentPath: string): string {
  */
 export async function writeDocsFile(
   config: StorybookMCPConfig,
-  docs: GeneratedDocs,
-  overwrite: boolean = false
+  docs: GeneratedDocs
 ): Promise<boolean> {
-  const fullPath = path.join(config.rootDir, docs.filePath)
-
-  if (fs.existsSync(fullPath) && !overwrite) {
-    return false
-  }
-
-  const dir = path.dirname(fullPath)
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true })
-  }
-
-  fs.writeFileSync(fullPath, docs.content, 'utf-8')
-  return true
+  return createProjectFile(config.rootDir, docs.filePath, docs.content)
 }

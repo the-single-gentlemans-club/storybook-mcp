@@ -57,9 +57,7 @@ The `generate_story` tool creates comprehensive story files for React components
 </ParamField>
 
 <ParamField path="overwrite" type="boolean" default="false">
-  Replace existing story file if it exists
-
-  <Warning>This will overwrite your existing story</Warning>
+  Refresh an existing story only if it matches the last recorded generated output. An edited or untracked story is preserved.
 </ParamField>
 
 <ParamField path="dryRun" type="boolean" default="false">
@@ -135,7 +133,7 @@ The `generate_story` tool creates comprehensive story files for React components
 </ResponseField>
 
 <ResponseField name="path" type="string">
-  Absolute path to the story file
+  Project-relative path to the story file
 </ResponseField>
 
 <ResponseField name="summary" type="string">
@@ -252,7 +250,7 @@ If no template is specified, the tool auto-selects based on component analysis:
   </Accordion>
 
   <Accordion icon="recycle" title="Regenerate when props change">
-    When you update component props, regenerate with `overwrite: true`:
+    When you update component props, refresh an unedited generated story with `overwrite: true`:
     ```json
     {
       "componentPath": "src/components/Button.tsx",

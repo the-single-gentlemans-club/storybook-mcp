@@ -125,7 +125,7 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
             },
             overwrite: {
               type: 'boolean',
-              description: 'Overwrite existing story file (default: false)',
+              description: 'Update only an unedited story recorded by this generator (default: false)',
             },
             dryRun: {
               type: 'boolean',
@@ -137,7 +137,7 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
       },
       {
         name: 'update_story',
-        description: 'Update an existing Storybook story — regenerates template sections while preserving user-added stories.',
+        description: 'Regenerate an unedited generated story, or return proposed content without changing an authored story.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -168,7 +168,7 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
             },
             dryRun: {
               type: 'boolean',
-              description: 'Preview merge result without writing to disk (default: false)',
+              description: 'Preview the proposed story without writing to disk (default: false)',
             },
           },
           required: ['componentPath'],
@@ -243,7 +243,7 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
       },
       {
         name: 'sync_all',
-        description: 'Sync all components - create missing stories/tests/docs and update changed ones. Runs automatically on startup but can be triggered manually.',
+        description: 'Generate missing stories, tests, and docs for all components.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -265,7 +265,7 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
             },
             updateExisting: {
               type: 'boolean',
-              description: 'Update existing files if component changed (default: true)',
+              description: 'Regenerate only unedited stories recorded by this generator (default: false)',
             },
             dryRun: {
               type: 'boolean',
@@ -276,7 +276,7 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
       },
       {
         name: 'sync_component',
-        description: 'Sync a single component - create or update its story, test, and docs files.',
+        description: 'Generate missing story, test, and docs files for a single component.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -296,6 +296,10 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
               type: 'boolean',
               description: 'Generate MDX docs (default: true)',
             },
+            updateExisting: {
+              type: 'boolean',
+              description: 'Regenerate only an unedited story recorded by this generator (default: false)',
+            },
             dryRun: {
               type: 'boolean',
               description: 'Preview without writing',
@@ -314,10 +318,6 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
               type: 'string',
               description: 'Path to the component file',
             },
-            overwrite: {
-              type: 'boolean',
-              description: 'Overwrite existing test file',
-            },
             dryRun: {
               type: 'boolean',
               description: 'Preview without writing',
@@ -335,10 +335,6 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
             componentPath: {
               type: 'string',
               description: 'Path to the component file',
-            },
-            overwrite: {
-              type: 'boolean',
-              description: 'Overwrite existing docs file',
             },
             dryRun: {
               type: 'boolean',
@@ -372,10 +368,6 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
               type: 'string',
               description: 'Figma component URL (e.g. https://figma.com/design/<fileId>/...?node-id=...). ' +
                 'If omitted, a placeholder is used that you must replace.',
-            },
-            overwrite: {
-              type: 'boolean',
-              description: 'Overwrite existing .figma.tsx file',
             },
             dryRun: {
               type: 'boolean',
@@ -559,12 +551,25 @@ export function createStorybookMCPServer(config: StorybookMCPConfig) {
 }
 
 /**
- * Run the MCP server with stdio transport
+ * Start the stdio transport and notify the caller when it is closed.
  */
-export async function runServer(config: StorybookMCPConfig) {
+export async function runServer(config: StorybookMCPConfig, onClose?: () => void) {
   const server = createStorybookMCPServer(config)
   const transport = new StdioServerTransport()
-  await server.connect(transport)
+  const closeOnEnd = () => {
+    void server.close()
+  }
+  server.onclose = () => {
+    process.stdin.off('end', closeOnEnd)
+    onClose?.()
+  }
+  process.stdin.once('end', closeOnEnd)
+  try {
+    await server.connect(transport)
+  } catch (error) {
+    process.stdin.off('end', closeOnEnd)
+    throw error
+  }
 }
 
 // ===========================================

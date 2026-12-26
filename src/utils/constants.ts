@@ -106,9 +106,9 @@ export const TIMEOUTS = {
 // Storybook Version
 // ===========================================
 /** Minimum required Storybook major version */
-export const STORYBOOK_VERSION = 10
+export const STORYBOOK_VERSION = 11
 /** Fallback version used when no Storybook installation is detected */
-export const DEFAULT_STORYBOOK_VERSION = '10.2.0'
+export const DEFAULT_STORYBOOK_VERSION = '11.0.5'
 
 // ===========================================
 // Required Packages

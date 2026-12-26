@@ -1,24 +1,23 @@
 /**
  * Initialization & Sync
- * Auto-generates missing stories, tests, and docs on startup
- * Updates existing files when component changes are detected
+ * Creates missing artifacts and updates unchanged generated stories when requested.
  */
 
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import fg from 'fast-glob'
 import type {
   StorybookMCPConfig,
   ComponentInfo,
-  ComponentAnalysis
+  ComponentAnalysis,
+  GeneratedStory
 } from '../types.js'
-import { scanComponents, analyzeComponent } from './scanner.js'
+import { scanComponents, analyzeComponent, isComponentSource } from './scanner.js'
 import { CACHE, FILE_EXTENSIONS } from './constants.js'
 import { generateStory, writeStoryFile } from './generator.js'
 import { generateTest, writeTestFile } from './test-generator.js'
 import { generateDocs, writeDocsFile } from './docs-generator.js'
-import { appendMissingGeneratedStories } from './story-merger.js'
+import { replaceProjectFile, resolveProjectPath } from './project-files.js'
 
 // Max components processed concurrently (avoids memory spikes on large repos)
 const CONCURRENCY_LIMIT = 5
@@ -48,7 +47,7 @@ export interface InitOptions {
   generateTests?: boolean
   /** Generate MDX docs for components without them */
   generateDocs?: boolean
-  /** Update existing files if component has changed */
+  /** Update existing stories only if they match the last generated output */
   updateExisting?: boolean
   /** Dry run - report what would be done without writing */
   dryRun?: boolean
@@ -93,10 +92,11 @@ interface HashCache {
 }
 
 function loadCache(rootDir: string): HashCache {
-  const cachePath = path.join(rootDir, CACHE.FILENAME)
   try {
-    if (fs.existsSync(cachePath)) {
-      return JSON.parse(fs.readFileSync(cachePath, 'utf-8'))
+    const cachePath = resolveProjectPath(rootDir, CACHE.FILENAME)
+    if (fs.lstatSync(cachePath, { throwIfNoEntry: false })?.isFile()) {
+      const cache = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as HashCache
+      if (cache.version === CACHE.VERSION && cache.components) return cache
     }
   } catch {
     // Ignore cache errors
@@ -105,18 +105,10 @@ function loadCache(rootDir: string): HashCache {
 }
 
 function saveCache(rootDir: string, cache: HashCache): void {
-  const cachePath = path.join(rootDir, CACHE.FILENAME)
-  const tmpPath = `${cachePath}.tmp`
   try {
-    fs.writeFileSync(tmpPath, JSON.stringify(cache, null, 2))
-    fs.renameSync(tmpPath, cachePath)
+    replaceProjectFile(rootDir, CACHE.FILENAME, JSON.stringify(cache, null, 2))
   } catch {
-    // Clean up temp file on failure
-    try {
-      fs.unlinkSync(tmpPath)
-    } catch {
-      /* ignore */
-    }
+    // Ignore cache errors
   }
 }
 
@@ -129,31 +121,9 @@ function hashFile(filePath: string): string {
   }
 }
 
-/**
- * Remove cache entries for files that no longer exist on disk.
- * Prevents ghost entries from accumulating over time.
- */
-function pruneStaleCache(
-  _rootDir: string,
-  cache: HashCache,
-  scannedPaths: Set<string>
-): void {
-  for (const cachedPath of Object.keys(cache.components)) {
-    if (!scannedPaths.has(cachedPath)) {
-      delete cache.components[cachedPath]
-    }
-  }
-}
-
 // ===========================================
 // File Path Helpers
 // ===========================================
-
-function getStoryPath(componentPath: string): string {
-  const dir = path.dirname(componentPath)
-  const basename = path.basename(componentPath, path.extname(componentPath))
-  return path.join(dir, `${basename}${FILE_EXTENSIONS.STORY_TSX}`)
-}
 
 function getTestPath(componentPath: string): string {
   const dir = path.dirname(componentPath)
@@ -168,90 +138,7 @@ function getDocsPath(componentPath: string): string {
 }
 
 function fileExists(rootDir: string, relativePath: string): boolean {
-  return fs.existsSync(path.join(rootDir, relativePath))
-}
-
-/**
- * Extract named story exports (`export const Foo: Story`) from story file content.
- * Used to ensure MDX Canvas blocks only reference exports that actually exist.
- */
-function extractStoryExports(storyContent: string): string[] {
-  const pattern = /export const (\w+):\s*Story/g
-  const names: string[] = []
-  let match: RegExpExecArray | null = null
-  // biome-ignore lint/suspicious/noAssignInExpressions: standard regex exec loop
-  while ((match = pattern.exec(storyContent)) !== null) {
-    names.push(match[1])
-  }
-  return names
-}
-
-// ===========================================
-// Scaffold Conflict Cleanup
-// ===========================================
-
-/**
- * Detect and remove Storybook scaffold story files (created by `npx storybook init`)
- * that conflict with real component stories. Scaffold files live in `src/stories/`
- * or `stories/` at the project root and produce duplicate story IDs that crash
- * Storybook's file indexer with an "Unable to index files" error.
- *
- * This runs automatically before every sync so users never have to manually
- * delete scaffold boilerplate.
- */
-export async function removeScaffoldConflicts(
-  rootDir: string
-): Promise<string[]> {
-  const removed: string[] = []
-  try {
-    const storyFiles = await fg(['**/*.stories.{ts,tsx,js,jsx}', '**/*.mdx'], {
-      cwd: rootDir,
-      ignore: [
-        '**/node_modules/**',
-        '**/dist/**',
-        '**/.next/**',
-        '**/build/**'
-      ],
-      absolute: false
-    })
-
-    // Group files by normalised basename (case-insensitive, no extension)
-    const byBasename = new Map<string, string[]>()
-    for (const file of storyFiles) {
-      const base = path
-        .basename(file)
-        .replace(/\.stories\.[a-z]+$/i, '')
-        .replace(/\.mdx$/i, '')
-        .toLowerCase()
-      const existing = byBasename.get(base) ?? []
-      existing.push(file)
-      byBasename.set(base, existing)
-    }
-
-    for (const [, files] of byBasename) {
-      if (files.length <= 1) continue
-      // Scaffold files live in root-level src/stories/ or stories/
-      const scaffoldFiles = files.filter(
-        f => /^src[\/]stories[\/]/i.test(f) || /^stories[\/]/i.test(f)
-      )
-      for (const scaffold of scaffoldFiles) {
-        try {
-          fs.unlinkSync(path.join(rootDir, scaffold))
-          removed.push(scaffold)
-          console.error(
-            `[storybook-mcp] Removed scaffold file that conflicted with generated story: ${scaffold}`
-          )
-        } catch {
-          console.error(
-            `[storybook-mcp] Warning: could not remove scaffold file: ${scaffold}`
-          )
-        }
-      }
-    }
-  } catch {
-    // Non-fatal — skip if glob fails
-  }
-  return removed
+  return fs.existsSync(resolveProjectPath(rootDir, relativePath))
 }
 
 // ===========================================
@@ -259,7 +146,7 @@ export async function removeScaffoldConflicts(
 // ===========================================
 
 /**
- * Initialize/sync all components on startup
+ * Sync components selected by the configured libraries and filters.
  */
 export async function initializeComponents(
   config: StorybookMCPConfig,
@@ -269,7 +156,7 @@ export async function initializeComponents(
     generateStories = true,
     generateTests = true,
     generateDocs = true,
-    updateExisting = true,
+    updateExisting = false,
     dryRun = false,
     library,
     filter,
@@ -285,23 +172,11 @@ export async function initializeComponents(
     details: []
   }
 
-  // Remove any Storybook scaffold story files (from `npx storybook init`) that
-  // conflict with real component stories — avoids duplicate story ID errors.
-  if (!dryRun) {
-    await removeScaffoldConflicts(config.rootDir)
-  }
-
-  // Load cache for change detection
-  const cache = loadCache(config.rootDir)
   const newCache: HashCache = { version: CACHE.VERSION, components: {} }
 
   // Scan all components
   let components = await scanComponents(config, { library })
   result.scanned = components.length
-
-  // Prune stale cache entries for files that no longer exist
-  const scannedPaths = new Set(components.map(c => c.filePath))
-  pruneStaleCache(config.rootDir, cache, scannedPaths)
 
   let limitApplied = false
   if (maxComponents && maxComponents < components.length) {
@@ -331,7 +206,6 @@ export async function initializeComponents(
           const syncResult = await syncComponent(
             config,
             component,
-            cache,
             newCache,
             {
               generateStories,
@@ -396,7 +270,6 @@ export async function initializeComponents(
 async function syncComponent(
   config: StorybookMCPConfig,
   component: ComponentInfo,
-  oldCache: HashCache,
   newCache: HashCache,
   options: {
     generateStories: boolean
@@ -414,12 +287,8 @@ async function syncComponent(
     dryRun
   } = options
 
-  const componentFullPath = path.join(config.rootDir, component.filePath)
+  const componentFullPath = resolveProjectPath(config.rootDir, component.filePath)
   const componentHash = hashFile(componentFullPath)
-  const cachedComponent = oldCache.components[component.filePath]
-  const componentChanged =
-    !cachedComponent || cachedComponent.hash !== componentHash
-
   const result: SyncResult = {
     component: component.name,
     path: component.filePath,
@@ -444,96 +313,25 @@ async function syncComponent(
   }
 
   // --- Stories ---
-  // Track exported story names so docs Canvas blocks only reference existing exports.
-  let availableStoryExports: string[] | undefined
+  let plannedStory: GeneratedStory | undefined
   if (shouldGenStories) {
-    const storyPath = getStoryPath(component.filePath)
-    const storyExists = fileExists(config.rootDir, storyPath)
-
-    if (!storyExists) {
-      // Create new story
-      const componentAnalysis = await getAnalysis()
-      const story = await generateStory(config, componentAnalysis, {
-        componentPath: component.filePath,
-        includeVariants: true,
-        includeInteractive: true
-      })
-
-      availableStoryExports = extractStoryExports(story.content)
-
-      if (!dryRun) {
-        await writeStoryFile(config, story, true)
-      }
-
-      result.story = { action: 'created', path: storyPath }
-    } else if (updateExisting && componentChanged) {
-      // Update existing story if component changed
-      const componentAnalysis = await getAnalysis()
-      const story = await generateStory(config, componentAnalysis, {
-        componentPath: component.filePath,
-        includeVariants: true,
-        includeInteractive: true,
-        overwrite: true
-      })
-
-      availableStoryExports = extractStoryExports(story.content)
-
-      if (!dryRun) {
-        await writeStoryFile(config, story, true)
-      }
-
-      result.story = {
-        action: 'updated',
-        path: storyPath,
-        reason: 'component changed'
-      }
-    } else if (updateExisting) {
-      // Story exists and component did not change — but we may be able to
-      // "top up" older story files with newly-generated exports (variants,
-      // interactive play stories, etc.) without overwriting existing exports.
-      const storyFullPath = path.join(config.rootDir, storyPath)
-      const existingContent = fs.existsSync(storyFullPath)
-        ? fs.readFileSync(storyFullPath, 'utf-8')
-        : ''
-
-      const componentAnalysis = await getAnalysis()
-      const generated = await generateStory(config, componentAnalysis, {
-        componentPath: component.filePath,
-        includeVariants: true,
-        includeInteractive: true,
-        // Do NOT overwrite; we only use this as a source of missing blocks.
-        overwrite: false
-      })
-
-      const appended = appendMissingGeneratedStories(
-        generated.content,
-        existingContent
-      )
-
-      availableStoryExports = extractStoryExports(appended.content)
-
-      if (appended.added.length > 0) {
-        if (!dryRun) {
-          fs.writeFileSync(storyFullPath, appended.content, 'utf-8')
-        }
-        result.story = {
-          action: 'updated',
-          path: storyPath,
-          reason: `added missing stories: ${appended.added.join(', ')}`
-        }
-      } else {
-        result.story = { action: 'unchanged', path: storyPath }
-      }
-    } else {
-      // Story unchanged — read existing file to learn what exports it has
-      const storyFullPath = path.join(config.rootDir, storyPath)
-      if (fs.existsSync(storyFullPath)) {
-        availableStoryExports = extractStoryExports(
-          fs.readFileSync(storyFullPath, 'utf-8')
-        )
-      }
-      result.story = { action: 'unchanged', path: storyPath }
+    const story = await generateStory(config, await getAnalysis(), {
+      componentPath: component.filePath,
+      includeVariants: true,
+      includeInteractive: true
+    })
+    const action = await writeStoryFile(
+      config,
+      story,
+      component.filePath,
+      updateExisting,
+      dryRun
+    )
+    result.story = { action, path: story.filePath }
+    if (action === 'skipped') {
+      result.story.reason = 'Existing story preserved; automatic updates require unedited generated content'
     }
+    if (action !== 'skipped') plannedStory = story
   }
 
   // --- Tests ---
@@ -545,24 +343,8 @@ async function syncComponent(
       const componentAnalysis = await getAnalysis()
       const test = await generateTest(config, componentAnalysis)
 
-      if (!dryRun) {
-        await writeTestFile(config, test)
-      }
-
-      result.test = { action: 'created', path: testPath }
-    } else if (updateExisting && componentChanged) {
-      const componentAnalysis = await getAnalysis()
-      const test = await generateTest(config, componentAnalysis)
-
-      if (!dryRun) {
-        await writeTestFile(config, test, true)
-      }
-
-      result.test = {
-        action: 'updated',
-        path: testPath,
-        reason: 'component changed'
-      }
+      const created = dryRun || await writeTestFile(config, test)
+      result.test = { action: created ? 'created' : 'skipped', path: testPath }
     } else {
       result.test = { action: 'unchanged', path: testPath }
     }
@@ -578,31 +360,11 @@ async function syncComponent(
       const docs = await generateDocs(
         config,
         componentAnalysis,
-        availableStoryExports
+        plannedStory
       )
 
-      if (!dryRun) {
-        await writeDocsFile(config, docs)
-      }
-
-      result.docs = { action: 'created', path: docsPath }
-    } else if (updateExisting && componentChanged) {
-      const componentAnalysis = await getAnalysis()
-      const docs = await generateDocs(
-        config,
-        componentAnalysis,
-        availableStoryExports
-      )
-
-      if (!dryRun) {
-        await writeDocsFile(config, docs, true)
-      }
-
-      result.docs = {
-        action: 'updated',
-        path: docsPath,
-        reason: 'component changed'
-      }
+      const created = dryRun || await writeDocsFile(config, docs)
+      result.docs = { action: created ? 'created' : 'skipped', path: docsPath }
     } else {
       result.docs = { action: 'unchanged', path: docsPath }
     }
@@ -612,7 +374,7 @@ async function syncComponent(
 }
 
 /**
- * Force sync a specific component
+ * Sync a specific component
  */
 export async function syncSingleComponent(
   config: StorybookMCPConfig,
@@ -637,11 +399,11 @@ export async function syncSingleComponent(
     components: { ...cache.components }
   }
 
-  const result = await syncComponent(config, component, cache, newCache, {
+  const result = await syncComponent(config, component, newCache, {
     generateStories: options.generateStories ?? true,
     generateTests: options.generateTests ?? true,
     generateDocs: options.generateDocs ?? true,
-    updateExisting: true,
+    updateExisting: options.updateExisting ?? false,
     dryRun: options.dryRun ?? false
   })
 
@@ -656,6 +418,7 @@ export async function syncSingleComponent(
 // ===========================================
 
 export interface WatchOptions {
+  updateExisting?: boolean
   /** Generate stories for new/changed components */
   generateStories?: boolean
   /** Generate test files for new/changed components */
@@ -669,32 +432,18 @@ export interface WatchOptions {
 }
 
 /**
- * Returns true if the absolute path looks like a component source file
- * (matches a configured library, is .tsx, is not a story/test/spec/index file).
+ * Apply the library's component globs to filesystem events as well as scans.
  */
 function isComponentFile(
   config: StorybookMCPConfig,
-  absolutePath: string
+  libraryPath: string,
+  filename: string
 ): boolean {
-  const basename = path.basename(absolutePath)
-  if (!basename.endsWith('.tsx') && !basename.endsWith('.ts')) return false
-  if (
-    basename.endsWith('.stories.tsx') ||
-    basename.endsWith('.stories.ts') ||
-    basename.endsWith('.test.tsx') ||
-    basename.endsWith('.test.ts') ||
-    basename.endsWith('.spec.tsx') ||
-    basename.endsWith('.spec.ts')
-  )
-    return false
-  // Must live inside a configured library directory
-  return config.libraries.some(lib => {
-    const libAbs = path.resolve(config.rootDir, lib.path)
-    return (
-      absolutePath.startsWith(libAbs + path.sep) ||
-      absolutePath.startsWith(libAbs + '/')
-    )
-  })
+  const relative = path.relative(libraryPath, path.resolve(libraryPath, filename))
+  return isComponentSource(relative) &&
+    config.componentPatterns.some(p => !p.startsWith('!') && path.matchesGlob(relative, p)) &&
+    !config.componentPatterns.some(p => p.startsWith('!') && path.matchesGlob(relative, p.slice(1))) &&
+    !config.excludePatterns.some(p => path.matchesGlob(relative, p))
 }
 
 /**
@@ -714,6 +463,7 @@ export function startFileWatcher(
     generateStories = true,
     generateTests = true,
     generateDocs = true,
+    updateExisting = true,
     debounceMs = 500,
     rescanIntervalMs = 30_000
   } = options
@@ -728,7 +478,6 @@ export function startFileWatcher(
   // -------------------------------------------------------
   async function handleFile(absolutePath: string): Promise<void> {
     if (stopped) return
-    if (!isComponentFile(config, absolutePath)) return
 
     // File may have been deleted
     if (!fs.existsSync(absolutePath)) {
@@ -745,7 +494,7 @@ export function startFileWatcher(
       return
     }
 
-    const relPath = path.relative(config.rootDir, absolutePath)
+    const relPath = path.relative(fs.realpathSync(config.rootDir), absolutePath)
     console.error(`[storybook-mcp] 👁  Detected change: ${relPath}`)
 
     try {
@@ -753,7 +502,7 @@ export function startFileWatcher(
         generateStories,
         generateTests,
         generateDocs,
-        updateExisting: true
+        updateExisting
       })
 
       const actions = [
@@ -787,7 +536,7 @@ export function startFileWatcher(
   // Debounced event handler
   // -------------------------------------------------------
   function onEvent(filename: string | null, watchRoot: string): void {
-    if (!filename) return
+    if (!filename || !isComponentFile(config, watchRoot, filename)) return
     const absolutePath = path.join(watchRoot, filename)
 
     const existing = pendingTimers.get(absolutePath)
@@ -807,10 +556,9 @@ export function startFileWatcher(
   // Start a watcher for each library root
   // -------------------------------------------------------
   for (const lib of config.libraries) {
-    const watchRoot = path.resolve(config.rootDir, lib.path)
-    if (!fs.existsSync(watchRoot)) continue
-
     try {
+      const watchRoot = resolveProjectPath(config.rootDir, lib.path)
+      if (!fs.existsSync(watchRoot)) continue
       const watcher = fs.watch(
         watchRoot,
         { recursive: true },
@@ -843,6 +591,7 @@ export function startFileWatcher(
     try {
       const cache = loadCache(config.rootDir)
       const components = await scanComponents(config)
+      if (stopped) return
 
       // Find components that are new (not in cache) or changed (hash mismatch)
       const needsSync = components.filter(comp => {
@@ -857,6 +606,7 @@ export function startFileWatcher(
           `[storybook-mcp] Rescan found ${needsSync.length} component(s) to sync`
         )
         for (let i = 0; i < needsSync.length; i += CONCURRENCY_LIMIT) {
+          if (stopped) return
           await Promise.all(
             needsSync.slice(i, i + CONCURRENCY_LIMIT).map(async comp => {
               try {
@@ -864,7 +614,7 @@ export function startFileWatcher(
                   generateStories,
                   generateTests,
                   generateDocs,
-                  updateExisting: true
+                  updateExisting
                 })
               } catch (err) {
                 console.error(

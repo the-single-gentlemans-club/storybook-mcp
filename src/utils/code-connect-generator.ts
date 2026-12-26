@@ -4,7 +4,7 @@
  * Connects React components to Figma dev mode so designers see real code.
  */
 
-import fs from 'node:fs'
+import { createProjectFile } from './project-files.js'
 import path from 'node:path'
 import type {
   StorybookMCPConfig,
@@ -178,12 +178,7 @@ ${propsSection}example: (${argsDestructure}) => (
 
 export async function writeCodeConnectFile(
   config: StorybookMCPConfig,
-  cc: GeneratedCodeConnect,
-  overwrite = false
+  cc: GeneratedCodeConnect
 ): Promise<boolean> {
-  const fullPath = path.join(config.rootDir, cc.filePath)
-  if (fs.existsSync(fullPath) && !overwrite) return false
-  fs.mkdirSync(path.dirname(fullPath), { recursive: true })
-  fs.writeFileSync(fullPath, cc.content, 'utf-8')
-  return true
+  return createProjectFile(config.rootDir, cc.filePath, cc.content)
 }

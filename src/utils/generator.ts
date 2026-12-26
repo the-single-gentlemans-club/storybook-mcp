@@ -13,6 +13,13 @@ import type {
   PropDefinition
 } from '../types.js'
 import { FILE_EXTENSIONS } from './constants.js'
+import {
+  createProjectFile,
+  replaceProjectFile,
+  resolveProjectPath
+} from './project-files.js'
+import { getStoryVersions, hashContent, recordStoryVersion } from './story-history.js'
+import { ErrorCode, FileSystemError } from './errors.js'
 
 /**
  * Generate a story file for a component
@@ -87,8 +94,9 @@ export async function generateStory(
 
   const library = config.libraries.find(l => l.name === analysis.library)
   const storyTitle = buildStoryTitle(library?.storyTitlePrefix, analysis.name)
+  const storyPath = analysis.storyPath || buildStoryPath(analysis.filePath)
   const isNextjs = config.isNextjs || config.framework === 'nextjs'
-  const imports = buildImports(analysis, config, options)
+  const imports = buildImports(analysis, config, { ...options, includeInteractive, includeA11y }, storyPath)
   const decorators = buildDecorators(analysis, library?.decorators, options, {
     isNextjs
   })
@@ -102,7 +110,7 @@ export async function generateStory(
   content += `${imports.join('\n')}\n\n`
   content += buildMeta(analysis, storyTitle, decorators, argTypes, defaultArgs)
   content += '\n\n'
-  content += `type Story = StoryObj<typeof ${analysis.name}>\n\n`
+  content += `type Story = StoryObj<typeof meta>\n\n`
 
   // Default story
   content += buildDefaultStory(analysis, defaultArgs)
@@ -112,7 +120,8 @@ export async function generateStory(
     const variantStories = buildVariantStories(analysis)
     if (variantStories) {
       content += `\n${variantStories}`
-      stories.push('Sizes', 'Variants')
+      if (variantStories.includes('export const Sizes:')) stories.push('Sizes')
+      if (variantStories.includes('export const Variants:')) stories.push('Variants')
     }
   }
 
@@ -141,9 +150,6 @@ export async function generateStory(
     content += `\n${buildResponsiveStories(analysis)}`
     stories.push('Mobile', 'Desktop')
   }
-
-  // Determine output path
-  const storyPath = analysis.storyPath || buildStoryPath(analysis.filePath)
 
   const warnings: string[] = []
 
@@ -221,7 +227,8 @@ function getStorybookTypeSource(
 function buildImports(
   analysis: ComponentAnalysis,
   config: Pick<StorybookMCPConfig, 'framework' | 'isNextjs'>,
-  options: StoryGenerationOptions
+  options: StoryGenerationOptions,
+  storyPath: string
 ): string[] {
   const { framework } = config
   const typeSource = getStorybookTypeSource(config)
@@ -241,11 +248,10 @@ function buildImports(
   }
 
   // Add component import
-  const componentFile = path.basename(
-    analysis.filePath,
-    path.extname(analysis.filePath)
-  )
-  const importPath = `./${componentFile === 'index' ? '' : componentFile}`
+  const componentFile = path.relative(path.dirname(storyPath), analysis.filePath)
+    .replaceAll(path.sep, '/')
+    .replace(/\.[jt]sx?$/, '')
+  const importPath = componentFile.startsWith('../') ? componentFile : `./${componentFile}`
 
   if (analysis.exportType === 'default') {
     imports.push(`import ${analysis.name} from '${importPath}'`)
@@ -448,7 +454,7 @@ function buildMeta(
   argTypes: string,
   defaultArgs: Record<string, unknown>
 ): string {
-  let meta = `const meta: Meta<typeof ${analysis.name}> = {\n`
+  let meta = `const meta = {\n`
   meta += `  title: '${title}',\n`
   meta += `  component: ${analysis.name},\n`
   meta += `  tags: [],\n`
@@ -465,7 +471,7 @@ function buildMeta(
     meta += `  args: ${JSON.stringify(defaultArgs, null, 4).replace(/"(\w+)":/g, '$1:')},\n`
   }
 
-  meta += `}\n\nexport default meta`
+  meta += `} satisfies Meta<typeof ${analysis.name}>\n\nexport default meta`
 
   return meta
 }
@@ -536,21 +542,16 @@ function buildVariantStories(analysis: ComponentAnalysis): string | null {
     return null
   }
 
-  const hasChildren = analysis.props.some(p => p.name === 'children')
   let stories = ''
 
   // Size story
   if (sizeProp?.controlOptions) {
     stories += `/**\n * All size variants\n */\n`
     stories += `export const Sizes: Story = {\n`
-    stories += `  render: () => (\n`
+    stories += `  render: (args) => (\n`
     stories += `    <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>\n`
     for (const size of sizeProp.controlOptions) {
-      if (hasChildren) {
-        stories += `      <${analysis.name} ${sizeProp.name}="${size}">${size}</${analysis.name}>\n`
-      } else {
-        stories += `      <${analysis.name} ${sizeProp.name}="${size}" />\n`
-      }
+      stories += `      <${analysis.name} {...args} ${sizeProp.name}={${JSON.stringify(size)}} />\n`
     }
     stories += `    </div>\n`
     stories += `  ),\n`
@@ -561,14 +562,10 @@ function buildVariantStories(analysis: ComponentAnalysis): string | null {
   if (variantProp?.controlOptions) {
     stories += `/**\n * All style variants\n */\n`
     stories += `export const Variants: Story = {\n`
-    stories += `  render: () => (\n`
+    stories += `  render: (args) => (\n`
     stories += `    <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>\n`
     for (const variant of variantProp.controlOptions) {
-      if (hasChildren) {
-        stories += `      <${analysis.name} ${variantProp.name}="${variant}">${variant}</${analysis.name}>\n`
-      } else {
-        stories += `      <${analysis.name} ${variantProp.name}="${variant}" />\n`
-      }
+      stories += `      <${analysis.name} {...args} ${variantProp.name}={${JSON.stringify(variant)}} />\n`
     }
     stories += `    </div>\n`
     stories += `  ),\n`
@@ -739,24 +736,48 @@ function buildStoryPath(componentPath: string): string {
 }
 
 /**
- * Write story file to disk
+ * Write only new stories or byte-for-byte matches of the last recorded output.
  */
 export async function writeStoryFile(
   config: StorybookMCPConfig,
   story: GeneratedStory,
-  overwrite: boolean = false
-): Promise<boolean> {
-  const fullPath = path.join(config.rootDir, story.filePath)
-
-  if (fs.existsSync(fullPath) && !overwrite) {
-    return false
+  componentPath: string,
+  updateExisting = false,
+  dryRun = false
+): Promise<'created' | 'updated' | 'unchanged' | 'skipped'> {
+  const target = resolveProjectPath(config.rootDir, story.filePath)
+  const source = resolveProjectPath(config.rootDir, componentPath)
+  if (target === source) {
+    throw new FileSystemError('Story output matches the component source', ErrorCode.INVALID_PATH, story.filePath)
   }
 
-  const dir = path.dirname(fullPath)
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true })
+  const stat = fs.lstatSync(target, { throwIfNoEntry: false })
+  if (stat) {
+    if (updateExisting !== true || !stat.isFile() || stat.nlink !== 1) return 'skipped'
+    const lastWrite = getStoryVersions(config.rootDir, story.filePath).at(-1)
+    const existing = fs.readFileSync(target)
+    if (
+      lastWrite?.componentPath !== componentPath ||
+      lastWrite.storyHash !== hashContent(existing)
+    ) {
+      return 'skipped'
+    }
+    if (existing.equals(Buffer.from(story.content))) return 'unchanged'
   }
 
-  fs.writeFileSync(fullPath, story.content, 'utf-8')
-  return true
+  const action = stat ? 'updated' : 'created'
+  if (dryRun) return action
+  if (stat) {
+    replaceProjectFile(config.rootDir, story.filePath, story.content)
+  } else if (!createProjectFile(config.rootDir, story.filePath, story.content)) {
+    return 'skipped'
+  }
+  recordStoryVersion(config.rootDir, {
+    storyPath: story.filePath,
+    componentPath,
+    generatedAt: new Date().toISOString(),
+    storyHash: hashContent(story.content),
+    action
+  })
+  return action
 }

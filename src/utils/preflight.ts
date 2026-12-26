@@ -1,5 +1,5 @@
 /**
- * Preflight Health Check for Storybook 10 Compatibility
+ * Preflight Health Check for Storybook 11
  *
  * Checks for missing packages, outdated config patterns, and version mismatches
  * before the MCP server starts.
@@ -8,6 +8,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import fg from 'fast-glob'
+import { DEFAULT_STORYBOOK_VERSION } from './constants.js'
+import { isSupportedStorybook } from './storybook-version.js'
 
 export interface PreflightResult {
   passed: boolean
@@ -114,39 +116,43 @@ function checkRequiredPackages(
   ]
   const missing: string[] = []
 
+  const supportedPackage = (pkg: string) =>
+    pkg === 'storybook' || pkg.startsWith('@storybook/')
+      ? `${pkg}@^${DEFAULT_STORYBOOK_VERSION}`
+      : pkg
+
   for (const pkg of required) {
     const exists = packageExists(rootDir, pkg)
     checks.push({
       name: `package:${pkg}`,
       status: exists ? 'pass' : 'fail',
       message: exists ? `${pkg} is installed` : `${pkg} is not installed`,
-      fix: exists ? undefined : `npm install -D ${pkg}`
+      fix: exists ? undefined : `npm install -D ${supportedPackage(pkg)}`
     })
     if (!exists) missing.push(pkg)
   }
 
-  // Check for framework package (vite or webpack)
-  const hasVite = packageExists(rootDir, '@storybook/react-vite')
-  const hasWebpack = packageExists(rootDir, '@storybook/react-webpack5')
-  if (hasVite || hasWebpack) {
+  const frameworks = ['@storybook/react-vite', '@storybook/react-webpack5', '@storybook/nextjs']
+  const framework = frameworks.find(pkg => packageExists(rootDir, pkg))
+  if (framework) {
     checks.push({
       name: 'package:framework',
       status: 'pass',
-      message: `Framework package installed: ${hasVite ? '@storybook/react-vite' : '@storybook/react-webpack5'}`
+      message: `Framework package installed: ${framework}`
     })
   } else {
     checks.push({
       name: 'package:framework',
       status: 'fail',
       message:
-        'No Storybook framework package found (@storybook/react-vite or @storybook/react-webpack5)',
-      fix: 'npm install -D @storybook/react-vite'
+        `No supported Storybook framework package found (${frameworks.join(', ')})`,
+      fix: `npm install -D ${supportedPackage('@storybook/react-vite')}`
     })
     missing.push('@storybook/react-vite')
   }
 
   if (missing.length > 0) {
-    installCommands.push(`npm install -D ${missing.join(' ')}`)
+    installCommands.push(`npm install -D ${missing.map(supportedPackage).join(' ')}`)
   }
 }
 
@@ -154,13 +160,12 @@ function checkStorybookVersion(rootDir: string, checks: PreflightCheck[]) {
   const sbVersion = readPackageVersion(rootDir, 'storybook')
   if (!sbVersion) return // already caught by package check
 
-  const major = parseInt(sbVersion.split('.')[0], 10)
-  if (major < 10) {
+  if (!isSupportedStorybook(sbVersion)) {
     checks.push({
       name: 'version:storybook',
       status: 'fail',
-      message: `Storybook ${sbVersion} detected — v10+ is required`,
-      fix: 'npx storybook@latest upgrade'
+      message: `Storybook ${sbVersion} detected — ${DEFAULT_STORYBOOK_VERSION} through 11.x is required`,
+      fix: 'npx storybook@11 upgrade'
     })
   } else {
     checks.push({
@@ -207,14 +212,14 @@ function checkMainConfig(rootDir: string, checks: PreflightCheck[]) {
     return
   }
 
-  // Check for required addons in SB10
+  // Check for required addons
   const requiredAddons = ['@storybook/addon-docs']
   for (const addon of requiredAddons) {
     if (!content.includes(addon)) {
       checks.push({
         name: `config:main:addon:${addon}`,
         status: 'warn',
-        message: `${addon} should be in addons array for SB10`,
+        message: `${addon} should be in the addons array`,
         fix: `Add '${addon}' to addons array in .storybook/main`
       })
     }
@@ -305,48 +310,12 @@ async function checkDuplicateStoryIds(
     }
 
     for (const { name, files } of duplicates) {
-      // Scaffold files are boilerplate from `npx storybook init`:
-      // they live in a root-level src/stories/ or stories/ directory.
-      const scaffoldFiles = files.filter(
-        f => /^src[\/]stories[\/]/i.test(f) || /^stories[\/]/i.test(f)
-      )
-
-      if (scaffoldFiles.length > 0) {
-        // Auto-remove scaffold files — safe to delete, they are generated boilerplate
-        const removed: string[] = []
-        const failed: string[] = []
-        for (const scaffold of scaffoldFiles) {
-          try {
-            fs.unlinkSync(path.join(rootDir, scaffold))
-            removed.push(`./${scaffold}`)
-          } catch {
-            failed.push(`./${scaffold}`)
-          }
-        }
-        if (removed.length > 0) {
-          checks.push({
-            name: `stories:duplicates:${name}`,
-            status: 'warn',
-            message: `Removed ${removed.length} Storybook scaffold file(s) for "${name}" that conflicted with generated stories: ${removed.join(', ')}`
-          })
-        }
-        if (failed.length > 0) {
-          checks.push({
-            name: `stories:duplicates:${name}:unremovable`,
-            status: 'fail',
-            message: `Could not auto-remove scaffold file(s) for "${name}": ${failed.join(', ')}`,
-            fix: `Manually delete: ${failed.join(', ')}`
-          })
-        }
-      } else {
-        // Both files are real (non-scaffold) — can't determine which to remove
-        checks.push({
-          name: `stories:duplicates:${name}`,
-          status: 'fail',
-          message: `Duplicate story files for "${name}": ${files.map(f => `./${f}`).join(', ')}`,
-          fix: `Remove or rename one of: ${files.map(f => `./${f}`).join(', ')}`
-        })
-      }
+      checks.push({
+        name: `stories:duplicates:${name}`,
+        status: 'warn',
+        message: `Story files share the basename "${name}": ${files.join(', ')}`,
+        fix: 'Check Storybook’s index for duplicate IDs before changing either file'
+      })
     }
   } catch {
     // Non-fatal — skip if glob fails

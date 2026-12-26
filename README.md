@@ -6,36 +6,19 @@ A **Model Context Protocol (MCP) server** for Storybook story generation, compon
 
 ---
 
-## 🎉 What's New in v1.2
+## What's New
 
-### ▲ Next.js support — first-class
+- MCP startup and CLI dry runs do not write project files. Run `--setup`, `--init-only`, or `--watch` to opt in to changes.
+- Sync preserves authored stories, tests, and docs. Story updates require an exact match with the last recorded generated output. Otherwise, `update_story` returns a proposal without writing.
+- Generated MDX uses Storybook 11 docs blocks. Size and variant stories keep the default component args, including required labels.
 
-- **Auto-detects Next.js projects** when `next` is in dependencies *and* a `next.config.{js,ts,mjs,cjs}` exists at the project root. Both signals must be present (avoids false positives from transitive `next` deps).
-- **Scaffolds with `@storybook/nextjs`** — the official Storybook framework package — instead of `@storybook/react-vite`. Stories type-check against the Next.js framework's `StorybookConfig`, with `next/image`, `next/link`, `next/font`, and `next/navigation` working out of the box.
-- **Generated stories import from `@storybook/nextjs`** — `import type { Meta, StoryObj } from '@storybook/nextjs'` for Next.js projects, `'@storybook/react'` for everything else.
-- **No more `withRouter` decorator on Next.js stories** — `@storybook/nextjs` ships built-in mocks for `next/navigation` / `next/router` wired through `parameters.nextjs.appDirectory: true` in the generated `preview.tsx`.
-- **UI lib + Next.js compose correctly** — Next.js + Chakra still emits `<ChakraProvider>` decorators in `preview.tsx`; Next.js wins the framework-package decision but the UI lib still drives the providers.
-- New `isNextjs` field on `storybook-mcp.config.json` (persisted only when `true`).
-- New `validator.ts` accepts `@storybook/react`, `@storybook/react-vite`, **and** `@storybook/nextjs` as valid Meta/StoryObj import sources.
+If an older version added a `prestorybook` script that runs `--cleanup-only`, remove that script from `package.json`. Resolve duplicate story IDs manually. This package no longer deletes stories by basename.
 
-### 🛠 Setup overhaul
+---
 
-- **Detected Storybook version is honored** — `runSetup` now reads the installed `storybook` version (from `node_modules` first, falling back to the `package.json` declared range) and pins all `@storybook/*` deps to that exact range. Older v9-and-below installs emit an upgrade `notice` instead of silently downgrading.
-- **`@nx/storybook` peerDependency detection** — falls back to the Storybook version declared by Nx's plugin when no direct install is present.
-- **Stricter detection contract** — exported `detectInstalledStorybookVersion()`, `detectNxStorybookVersion()`, and `detectNextjs()` for programmatic consumers.
-- **`addons` are emitted explicitly** — `@storybook/addon-docs` and `@storybook/addon-a11y` now show up in `main.ts` for v10 (essentials/interactions are still bundled into the main `storybook` package).
-- **shadcn detection casts a wider net** — matches on `components.json`, any `@radix-ui/*`, `@base-ui-components/react`, `class-variance-authority`, `tailwindcss`, *or* `lucide-react`.
-- **Single source of truth** — `cli.ts` and `setup.ts` no longer duplicate framework detection; `cli.ts` now imports from `setup.ts`.
+## Related repos
 
-### ✅ Sync stays the final task
-
-- `sync_all` continues to be the orchestrator that scans, generates, and tops up. Existing stories that lack interaction tests are *non-destructively* augmented by `appendMissingGeneratedStories` — your custom exports are preserved, missing template exports (Variants, Sizes, **Interactive play stories**) are appended.
-
-### 🐛 Fixes
-
-- TypeScript no longer errors on `NON_COMPONENT_FILES.includes(...)` — the `as const` array's narrowed type was rejecting arbitrary strings.
-
-**Upgrading?** Run `npm install forgekit-storybook-mcp@latest` and `npx forgekit-storybook-mcp --setup --force` to refresh `.storybook/main.ts` if you want to opt into the Next.js framework package. No breaking changes for existing non-Next.js setups. See [CHANGELOG](./CHANGELOG.md) for full details.
+ForgeKit and Nx packages that pair with this MCP are summarized in [docs/package-lineage.mdx](./docs/package-lineage.mdx) (Mintlify: [Package lineage](/package-lineage)) and the monorepo-wide [package lineage](https://github.com/effinrich/forgekit/blob/main/docs/package-lineage.md) if you use [`effinrich/forgekit`](https://github.com/effinrich/forgekit).
 
 ---
 
@@ -43,7 +26,7 @@ A **Model Context Protocol (MCP) server** for Storybook story generation, compon
 
 - [Quick Start](#quick-start)
 - [Prerequisites](#prerequisites)
-- [Key Feature: Auto-Sync on Startup](#key-feature-auto-sync-on-startup)
+- [Explicit Sync](#explicit-sync)
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [CLI Flags](#cli-flags)
@@ -80,24 +63,24 @@ Before installing, make sure your project has Storybook and its core dependencie
 If you don't have Storybook yet:
 
 ```bash
-npx storybook@latest init
+npx storybook@11 init
 ```
 
-This scaffolds the `.storybook/` config directory, installs core packages, and adds example stories. **Requires Storybook 10.2+.** Earlier versions are not supported.
+This scaffolds the `.storybook/` config directory, installs core packages, and adds example stories. **Requires Storybook 11.x (11.0.5 or newer).**
 
 ### Required Packages
 
-- `node` ≥ 20
+- `node` 26.x (26.15.0 or newer)
 - `react` ≥ 18
 - `react-dom` ≥ 18
-- `storybook` ≥ 10.2
-- `@storybook/react` ≥ 10.2
-- `@storybook/react-vite` ≥ 10.2 (or `@storybook/react-webpack5` if using Webpack)
+- `storybook` 11.x (11.0.5 or newer)
+- `@storybook/react` 11.x (11.0.5 or newer)
+- `@storybook/react-vite` 11.x (11.0.5 or newer) (or `@storybook/react-webpack5` if using Webpack)
 
 Install the core Storybook packages:
 
 ```bash
-npm i -D storybook@^10.2.0 @storybook/react@^10.2.0 @storybook/react-vite@^10.2.0
+npm i -D storybook@^11.0.5 @storybook/react@^11.0.5 @storybook/react-vite@^11.0.5
 ```
 
 ### Recommended Addons
@@ -106,26 +89,20 @@ Some templates and features work best with these addons installed:
 
 | Addon | Used By | Install |
 |-------|---------|---------|
-| `storybook/test` | Interactive templates, play functions | Included with `storybook@10+` |
+| `storybook/test` | Interactive templates, play functions | Included with `storybook@11` |
 | `@storybook/addon-vitest` | Testing (Vite projects) | `npm i -D @storybook/addon-vitest` |
 | `@storybook/addon-a11y` | Accessibility story generation | `npm i -D @storybook/addon-a11y` |
 | `msw` + `msw-storybook-addon` | `with-msw` template | `npm i -D msw msw-storybook-addon` |
-| `@storybook/addon-interactions` | Interaction testing panel | `npm i -D @storybook/addon-interactions` |
 
 You don't need all of these upfront — the MCP will work without them and will suggest what to install when a template requires a missing dependency.
 
 ---
 
-## Key Feature: Auto-Sync on Startup
+## Explicit Sync
 
-When the MCP server starts, it automatically:
+By default the MCP starts without generating or updating files. Use `--dry-run` to preview a sync and `--init-only` to apply it. To sync on file changes, add `--watch` to the MCP client command. The watcher stops when the client disconnects.
 
-1. **Scans** all components in configured libraries
-2. **Creates** missing stories, tests, and MDX docs
-3. **Updates** existing files when components have changed
-4. **Caches** component hashes for efficient change detection
-
-This means your Storybook documentation stays in sync with your components automatically.
+CLI sync and watch can refresh unedited generated stories; add `--no-update` to create files only. The MCP tools `sync_all` and `sync_component` are create-only unless you pass `updateExisting: true`. No sync deletes a story or replaces an existing test or MDX file.
 
 ---
 
@@ -214,7 +191,7 @@ If no config is found, the MCP will auto-detect:
 | `componentPatterns` | `string[]` | `['**/src/**/*.tsx', '!**/*.stories.tsx', '!**/*.test.tsx']` | Glob patterns for component files |
 | `excludePatterns` | `string[]` | `['**/node_modules/**', '**/dist/**']` | Directories to exclude |
 | `templatesDir` | `string` | - | Custom templates directory |
-| `storybookVersion` | `number` | `10` | Storybook version (10+ required) |
+| `storybookVersion` | `number` | `11` | Storybook major version |
 
 ### Library Configuration
 
@@ -233,51 +210,24 @@ Each library in the `libraries` array supports:
 ## CLI Flags
 
 ```bash
-# Run with auto-sync (default behavior)
+# Start the MCP server without writing project files
 npx forgekit-storybook-mcp
 
-# Skip auto-sync on startup - useful when you just want the MCP tools
-npx forgekit-storybook-mcp --skip-init
-
-# Preview what would be synced without writing any files
+# Preview setup or generation without writing
+npx forgekit-storybook-mcp --setup --dry-run
 npx forgekit-storybook-mcp --dry-run
 
-# Only run sync, then exit (useful for CI pipelines)
-npx forgekit-storybook-mcp --init-only
-
-# Disable specific generators during sync
-npx forgekit-storybook-mcp --no-stories    # Don't generate story files
-npx forgekit-storybook-mcp --no-tests      # Don't generate test files
-npx forgekit-storybook-mcp --no-docs       # Don't generate MDX docs
-
-# Only create missing files, don't update existing ones
-npx forgekit-storybook-mcp --no-update
-
-# Force overwrite existing story/test/doc files
-npx forgekit-storybook-mcp --force
-
-# Only sync a specific library (must match library.name in config)
-npx forgekit-storybook-mcp --lib=ui
-
-# Run interactive setup wizard (creates storybook-mcp.config.json)
+# Create Storybook configuration and npm scripts
 npx forgekit-storybook-mcp --setup
+
+# Create missing stories in one library and exit
+npx forgekit-storybook-mcp --init-only --lib=ui --no-update --no-tests --no-docs
+
+# Enable automatic generation while the MCP client is connected
+npx forgekit-storybook-mcp --watch
 ```
 
-### Combining Flags
-
-```bash
-# CI pipeline: sync stories only, exit when done
-npx forgekit-storybook-mcp --init-only --no-tests --no-docs
-
-# Development: skip sync, just run the MCP server
-npx forgekit-storybook-mcp --skip-init
-
-# Preview: see what would change without modifying files
-npx forgekit-storybook-mcp --dry-run --no-update
-
-# Force-regenerate only the ui library, then exit
-npx forgekit-storybook-mcp --init-only --force --lib=ui
-```
+`--no-stories`, `--no-tests`, and `--no-docs` disable individual generators. `--setup --force` explicitly refreshes Storybook configuration and scripts; it does not force a story overwrite.
 
 ---
 
@@ -293,19 +243,6 @@ Add to `.cursor/mcp.json` (or `.vscode/mcp.json`):
     "forgekit-storybook": {
       "command": "npx",
       "args": ["forgekit-storybook-mcp"]
-    }
-  }
-}
-```
-
-With CLI flags:
-
-```json
-{
-  "mcpServers": {
-    "forgekit-storybook": {
-      "command": "npx",
-      "args": ["forgekit-storybook-mcp", "--skip-init"]
     }
   }
 }
@@ -349,7 +286,7 @@ Add to `claude_desktop_config.json`:
 | [`list_components`](#list_components) | List all React components, filter by library or story status |
 | [`analyze_component`](#analyze_component) | Extract props, dependencies, and get story suggestions |
 | [`generate_story`](#generate_story) | Generate complete story files with variants and tests |
-| [`update_story`](#update_story) | Regenerate a story while preserving your custom exports |
+| [`update_story`](#update_story) | Refresh an unedited generated story or return a proposal |
 | [`generate_test`](#generate_test) | Generate Vitest or Playwright test files |
 | [`generate_docs`](#generate_docs) | Generate MDX documentation |
 | [`generate_code_connect`](#generate_code_connect) | Generate Figma Code Connect `.figma.tsx` files |
@@ -532,7 +469,7 @@ Generate a Storybook story file for a component.
 | `includeA11y` | `boolean` | - | `false` | Add accessibility test story |
 | `includeResponsive` | `boolean` | - | `false` | Add mobile/tablet/desktop viewport stories |
 | `template` | `string` | - | auto | Template to use (see [Templates](#templates)) |
-| `overwrite` | `boolean` | - | `false` | Replace existing story file |
+| `overwrite` | `boolean` | - | `false` | Refresh only an unedited, recorded generated story |
 | `dryRun` | `boolean` | - | `false` | Preview without writing to disk |
 
 **Examples:**
@@ -571,7 +508,7 @@ Generate a Storybook story file for a component.
   "dryRun": true
 }
 
-// Replace an existing story
+// Refresh an unedited generated story
 {
   "componentPath": "libs/ui/src/button/button.tsx",
   "overwrite": true
@@ -606,7 +543,6 @@ Generate a test file for a component. Uses vitest + @testing-library by default.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `componentPath` | `string` | ✅ | - | Path to the component file |
-| `overwrite` | `boolean` | - | `false` | Replace existing test file |
 | `dryRun` | `boolean` | - | `false` | Preview without writing to disk |
 
 **Examples:**
@@ -623,11 +559,6 @@ Generate a test file for a component. Uses vitest + @testing-library by default.
   "dryRun": true
 }
 
-// Replace existing test
-{
-  "componentPath": "libs/ui/src/button/button.tsx",
-  "overwrite": true
-}
 ```
 
 **Response:**
@@ -655,7 +586,6 @@ Generate MDX documentation for a component.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `componentPath` | `string` | ✅ | - | Path to the component file |
-| `overwrite` | `boolean` | - | `false` | Replace existing docs file |
 | `dryRun` | `boolean` | - | `false` | Preview without writing to disk |
 
 **Examples:**
@@ -678,7 +608,7 @@ Generate MDX documentation for a component.
 ```json
 {
   "docs": {
-    "content": "import { Canvas, Meta, ArgTypes } from '@storybook/blocks'\nimport * as ButtonStories from './Button.stories'\n\n<Meta of={ButtonStories} />\n\n# Button\n\n## Usage\n\n<Canvas of={ButtonStories.Default} />\n\n## Props\n\n<ArgTypes of={ButtonStories} />\n...",
+    "content": "import { Canvas, Meta, ArgTypes } from '@storybook/addon-docs/blocks'\nimport * as ButtonStories from './Button.stories'\n\n<Meta of={ButtonStories} />\n\n# Button\n\n## Usage\n\n<Canvas of={ButtonStories.Default} />\n\n## Props\n\n<ArgTypes of={ButtonStories} />\n...",
     "filePath": "libs/ui/src/button/button.mdx"
   },
   "written": true,
@@ -741,7 +671,7 @@ Validate an existing story file for best practices and issues.
 
 ### `sync_all`
 
-Sync all components - create missing stories/tests/docs and update changed ones.
+Create missing stories, tests, and docs for all components. Existing stories are updated only by opt-in and only when unedited.
 
 **Parameters:**
 
@@ -751,7 +681,7 @@ Sync all components - create missing stories/tests/docs and update changed ones.
 | `generateStories` | `boolean` | - | `true` | Generate story files |
 | `generateTests` | `boolean` | - | `true` | Generate test files |
 | `generateDocs` | `boolean` | - | `true` | Generate MDX docs |
-| `updateExisting` | `boolean` | - | `true` | Update files when components change |
+| `updateExisting` | `boolean` | - | `false` | Refresh only unedited, recorded generated stories |
 | `dryRun` | `boolean` | - | `false` | Preview without writing to disk |
 
 **Examples:**
@@ -772,9 +702,9 @@ Sync all components - create missing stories/tests/docs and update changed ones.
   "generateDocs": false
 }
 
-// Only create missing files, don't update existing
+// Create missing files and refresh eligible generated stories
 {
-  "updateExisting": false
+  "updateExisting": true
 }
 
 // Preview what would change
@@ -804,12 +734,12 @@ Sync all components - create missing stories/tests/docs and update changed ones.
   },
   "updated": {
     "stories": 3,
-    "tests": 2,
-    "docs": 3
+    "tests": 0,
+    "docs": 0
   },
   "skipped": 0,
   "errors": [],
-  "summary": "Synced 24 components: Created 8 stories, 8 tests, 8 docs. Updated 8 files."
+  "summary": "Synced 24 components: Created 8 stories, 8 tests, 8 docs. Updated 3 files."
 }
 ```
 
@@ -827,6 +757,7 @@ Sync a single component's story, test, and docs.
 | `generateStories` | `boolean` | - | `true` | Generate story file |
 | `generateTests` | `boolean` | - | `true` | Generate test file |
 | `generateDocs` | `boolean` | - | `true` | Generate MDX docs |
+| `updateExisting` | `boolean` | - | `false` | Refresh only an unedited, recorded generated story |
 | `dryRun` | `boolean` | - | `false` | Preview without writing to disk |
 
 **Examples:**
@@ -1064,7 +995,7 @@ Get a prioritized list of components that need stories.
 
 ### `check_health`
 
-Check Storybook installation health — missing packages, outdated configs, and version mismatches. Useful for diagnosing setup issues, especially when migrating to Storybook 10.
+Check Storybook installation health — missing packages, outdated configs, and version mismatches. Useful for diagnosing setup issues, especially when migrating to Storybook 11.
 
 **Parameters:** None
 
@@ -1092,10 +1023,7 @@ Check Storybook installation health — missing packages, outdated configs, and 
 
 ### `update_story`
 
-Regenerate a story file using the latest component analysis while preserving any exports you have written by hand.
-
-Unlike `generate_story` with `overwrite: true` (which clobbers everything), `update_story` detects which `export const X: Story` blocks you added and appends them below the regenerated content, separated by a comment marker.
-
+Generate a proposal from the latest component analysis. The tool writes a new file or replaces an unedited story whose previous generated content it can verify. It preserves all bytes of edited or untracked stories.
 **Parameters:**
 
 | Parameter | Type | Default | Description |
@@ -1106,7 +1034,7 @@ Unlike `generate_story` with `overwrite: true` (which clobbers everything), `upd
 | `includeA11y` | boolean | `false` | Regenerate accessibility stories |
 | `includeResponsive` | boolean | `false` | Regenerate viewport stories |
 | `template` | string | auto | Specific template to use |
-| `dryRun` | boolean | `false` | Preview merged result without writing |
+| `dryRun` | boolean | `false` | Preview proposed content without writing |
 
 **Example:**
 
@@ -1118,23 +1046,12 @@ Unlike `generate_story` with `overwrite: true` (which clobbers everything), `upd
 
 **Response includes:**
 
-- `preserved` — array of user-written story names that were kept
-- `removed` — stories not in the merged output (usually empty)
-- `validation.warnings` — non-blocking import warnings
-- `summary` — human-readable result with list of preserved stories
+- `story.content` — the generated proposal, even when the existing story is preserved
+- `written` — whether the tool wrote the story to disk
+- `action` — `created`, `updated`, `unchanged`, or `skipped`
+- `validation` — import validation and non-blocking warnings
 
-**How it works:**
-
-The tool looks for `export const X: Story` blocks that are not in the freshly generated content. Those are your custom stories. They get appended after a separator:
-
-```tsx
-// ─── User-added stories (preserved by update_story) ───
-export const MyEdgeCase: Story = {
-  args: { label: 'Edge case' },
-}
-```
-
-> **Note:** A version entry is recorded in `.forgekit/story-history.json` on every write (action: `merged`).
+If the tool returns `skipped`, compare the proposal with your current story and apply the changes you want. Dry runs never write story history.
 
 ---
 
@@ -1150,7 +1067,6 @@ When published with `npx figma connect publish`, designers inspecting your compo
 |-----------|------|---------|-------------|
 | `componentPath` | string | required | Path to the component file |
 | `figmaNodeUrl` | string | — | Figma component URL (`https://figma.com/design/<fileId>/...?node-id=...`). Omit to use a placeholder. |
-| `overwrite` | boolean | `false` | Replace existing `.figma.tsx` file |
 | `dryRun` | boolean | `false` | Preview output without writing |
 
 **Example:**

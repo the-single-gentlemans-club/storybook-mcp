@@ -62,11 +62,16 @@ function makeAnalysis(
   }
 }
 
+const plannedStory = {
+  filePath: 'src/components/Card.stories.tsx',
+  stories: ['Default', 'Sizes', 'Variants']
+}
+
 describe('docs-generator', () => {
-  it('starts with correct @storybook/blocks import', async () => {
-    const docs = await generateDocs(makeConfig(), makeAnalysis())
+  it('imports the Storybook 11 docs blocks', async () => {
+    const docs = await generateDocs(makeConfig(), makeAnalysis(), plannedStory)
     expect(docs.content).toMatch(
-      /^import \{ Canvas, Meta, ArgTypes \} from '@storybook\/blocks'/
+      /^import \{ Canvas, Meta, ArgTypes \} from '@storybook\/addon-docs\/blocks'/
     )
   })
 
@@ -78,21 +83,21 @@ describe('docs-generator', () => {
   })
 
   it('uses <ArgTypes of={CardStories} /> (not of={Card})', async () => {
-    const docs = await generateDocs(makeConfig(), makeAnalysis())
+    const docs = await generateDocs(makeConfig(), makeAnalysis(), plannedStory)
     expect(docs.content).toContain('<ArgTypes of={CardStories} />')
     // Should NOT have <ArgTypes of={Card} />
     expect(docs.content).not.toMatch(/<ArgTypes of=\{Card\} \/>/)
   })
 
   it('uses <Meta of={CardStories} />', async () => {
-    const docs = await generateDocs(makeConfig(), makeAnalysis())
+    const docs = await generateDocs(makeConfig(), makeAnalysis(), plannedStory)
     expect(docs.content).toContain('<Meta of={CardStories} />')
   })
 
   it('imports stories as: import * as CardStories from ./Card.stories', async () => {
-    const docs = await generateDocs(makeConfig(), makeAnalysis())
+    const docs = await generateDocs(makeConfig(), makeAnalysis(), plannedStory)
     expect(docs.content).toContain(
-      "import * as CardStories from './Card.stories'"
+      'import * as CardStories from "./Card.stories"'
     )
   })
 
@@ -107,14 +112,23 @@ describe('docs-generator', () => {
   })
 
   it('includes variant docs when component has variants', async () => {
-    const docs = await generateDocs(makeConfig(), makeAnalysis())
+    const docs = await generateDocs(makeConfig(), makeAnalysis(), plannedStory)
     expect(docs.content).toContain('Variants')
     expect(docs.content).toContain('CardStories.Variants')
   })
 
   it('includes size docs when component has sizes', async () => {
-    const docs = await generateDocs(makeConfig(), makeAnalysis())
+    const docs = await generateDocs(makeConfig(), makeAnalysis(), plannedStory)
     expect(docs.content).toContain('Sizes')
     expect(docs.content).toContain('CardStories.Sizes')
+  })
+
+  it('generates stand-alone MDX when no story is present or planned', async () => {
+    const config = makeConfig()
+    const analysis = makeAnalysis({ library: 'ui' })
+    config.libraries = [{ name: 'ui', path: 'src', storyTitlePrefix: 'Cards & "Tiles"' }]
+    const docs = await generateDocs(config, analysis)
+    expect(docs.content).toContain('<Meta title="Cards &amp; &quot;Tiles&quot;/Card" />')
+    expect(docs.content).not.toMatch(/<Canvas|<ArgTypes|\.stories/)
   })
 })

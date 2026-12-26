@@ -3,8 +3,6 @@
  * Tool implementations for the MCP server
  */
 
-import fs from 'node:fs'
-import path from 'node:path'
 import type { StorybookMCPConfig, StoryGenerationOptions } from './types.js'
 import { scanComponents, analyzeComponent } from './utils/scanner.js'
 import { generateStory, writeStoryFile } from './utils/generator.js'
@@ -17,8 +15,6 @@ import {
   syncSingleComponent
 } from './utils/initializer.js'
 import { runPreflight } from './utils/preflight.js'
-import { mergeStories, parseStoryExports } from './utils/story-merger.js'
-import { recordStoryVersion, hashContent } from './utils/story-history.js'
 import {
   generateCodeConnect,
   writeCodeConnectFile
@@ -112,40 +108,32 @@ export async function generateStoryTool(
   const importValidation = validateGeneratedStory(
     config,
     story.content,
-    args.componentPath
+    story.filePath
   )
 
-  // Write to disk unless dry run
-  let written = false
-  if (!args.dryRun) {
-    written = await writeStoryFile(config, story, args.overwrite)
-    if (written) {
-      const storyFullPath = path.join(config.rootDir, story.filePath)
-      recordStoryVersion(config.rootDir, {
-        storyPath: story.filePath,
-        componentPath: args.componentPath,
-        generatedAt: new Date().toISOString(),
-        storyHash: hashContent(
-          fs.existsSync(storyFullPath)
-            ? fs.readFileSync(storyFullPath, 'utf-8')
-            : story.content
-        ),
-        action: 'created'
-      })
-    }
-  }
-
-  return {
+  const action = await writeStoryFile(
+    config,
     story,
-    written,
-    path: story.filePath,
-    validation: importValidation,
-    summary: args.dryRun
-      ? `Generated story for ${analysis.name} (dry run - not written)`
-      : written
-        ? `Created story at ${story.filePath}`
-        : `Story already exists at ${story.filePath} (use overwrite: true to replace)`
-  }
+    args.componentPath,
+    args.overwrite,
+    args.dryRun
+  )
+  return storyResult(story, importValidation, action, args.dryRun)
+}
+
+function storyResult(
+  story: Awaited<ReturnType<typeof generateStory>>,
+  validation: ReturnType<typeof validateGeneratedStory>,
+  action: Awaited<ReturnType<typeof writeStoryFile>>,
+  dryRun = false
+) {
+  const written = !dryRun && (action === 'created' || action === 'updated')
+  const summary = action === 'skipped'
+    ? `Preserved existing story at ${story.filePath}. Compare the proposed content before applying it manually.`
+    : dryRun
+      ? `Dry run (${action}): ${story.filePath}`
+      : `Story ${action}: ${story.filePath}`
+  return { story, written, action, path: story.filePath, validation, summary }
 }
 
 /**
@@ -311,7 +299,7 @@ export async function syncAll(
     generateStories: args?.generateStories ?? true,
     generateTests: args?.generateTests ?? true,
     generateDocs: args?.generateDocs ?? true,
-    updateExisting: args?.updateExisting ?? true,
+    updateExisting: args?.updateExisting ?? false,
     dryRun: args?.dryRun ?? false
   }
 
@@ -336,6 +324,7 @@ export async function syncComponentTool(
     generateStories?: boolean
     generateTests?: boolean
     generateDocs?: boolean
+    updateExisting?: boolean
     dryRun?: boolean
   }
 ) {
@@ -343,11 +332,12 @@ export async function syncComponentTool(
     generateStories: args.generateStories ?? true,
     generateTests: args.generateTests ?? true,
     generateDocs: args.generateDocs ?? true,
+    updateExisting: args.updateExisting ?? false,
     dryRun: args.dryRun ?? false
   })
 
   const actions = [
-    result.story.action !== 'skipped' ? `story: ${result.story.action}` : null,
+    result.story.reason ? `story: ${result.story.reason}` : `story: ${result.story.action}`,
     result.test.action !== 'skipped' ? `test: ${result.test.action}` : null,
     result.docs.action !== 'skipped' ? `docs: ${result.docs.action}` : null
   ].filter(Boolean)
@@ -366,7 +356,6 @@ export async function generateTestTool(
   config: StorybookMCPConfig,
   args: {
     componentPath: string
-    overwrite?: boolean
     dryRun?: boolean
   }
 ) {
@@ -375,7 +364,7 @@ export async function generateTestTool(
 
   let written = false
   if (!args.dryRun) {
-    written = await writeTestFile(config, test, args.overwrite)
+    written = await writeTestFile(config, test)
   }
 
   return {
@@ -410,7 +399,6 @@ export async function generateDocsTool(
   config: StorybookMCPConfig,
   args: {
     componentPath: string
-    overwrite?: boolean
     dryRun?: boolean
   }
 ) {
@@ -419,7 +407,7 @@ export async function generateDocsTool(
 
   let written = false
   if (!args.dryRun) {
-    written = await writeDocsFile(config, docs, args.overwrite)
+    written = await writeDocsFile(config, docs)
   }
 
   return {
@@ -436,7 +424,7 @@ export async function generateDocsTool(
 
 /**
  * Tool: update_story
- * Update an existing story — regenerates template sections while preserving user-added exports.
+ * Regenerate an unedited, recorded story, or return the proposed content without writing.
  */
 export async function updateStoryTool(
   config: StorybookMCPConfig,
@@ -469,68 +457,14 @@ export async function updateStoryTool(
   // Generate fresh story
   const story = await generateStory(config, analysis, storyOptions)
 
-  // Check if an existing story is on disk
-  const storyFullPath = path.join(config.rootDir, story.filePath)
-  const existingContent = fs.existsSync(storyFullPath)
-    ? fs.readFileSync(storyFullPath, 'utf-8')
-    : null
-
-  // Merge: preserve user-added stories from existing file
-  let finalContent = story.content
-  let preserved: string[] = []
-  let removed: string[] = []
-
-  if (existingContent) {
-    const generatedExports = parseStoryExports(story.content)
-    const merged = mergeStories(
-      story.content,
-      existingContent,
-      generatedExports
-    )
-    finalContent = merged.content
-    preserved = merged.preserved
-    removed = merged.removed
-  }
-
-  // Pre-write import validation (non-blocking)
   const importValidation = validateGeneratedStory(
     config,
-    finalContent,
-    args.componentPath
+    story.content,
+    story.filePath
   )
 
-  // Write merged content
-  let written = false
-  if (!args.dryRun) {
-    const dir = path.dirname(storyFullPath)
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true })
-    }
-    fs.writeFileSync(storyFullPath, finalContent, 'utf-8')
-    written = true
-
-    recordStoryVersion(config.rootDir, {
-      storyPath: story.filePath,
-      componentPath: args.componentPath,
-      generatedAt: new Date().toISOString(),
-      storyHash: hashContent(finalContent),
-      action: existingContent ? 'merged' : 'created'
-    })
-  }
-
-  return {
-    story: { ...story, content: finalContent },
-    preserved,
-    removed,
-    written,
-    path: story.filePath,
-    validation: importValidation,
-    summary: args.dryRun
-      ? `Updated story for ${analysis.name} (dry run — not written)${preserved.length > 0 ? `, would preserve: ${preserved.join(', ')}` : ''}`
-      : written
-        ? `Updated story at ${story.filePath}${preserved.length > 0 ? `. Preserved user stories: ${preserved.join(', ')}` : ''}`
-        : `Failed to write story at ${story.filePath}`
-  }
+  const action = await writeStoryFile(config, story, args.componentPath, true, args.dryRun)
+  return storyResult(story, importValidation, action, args.dryRun)
 }
 
 /**
@@ -542,7 +476,6 @@ export async function generateCodeConnectTool(
   args: {
     componentPath: string
     figmaNodeUrl?: string
-    overwrite?: boolean
     dryRun?: boolean
   }
 ) {
@@ -551,7 +484,7 @@ export async function generateCodeConnectTool(
 
   let written = false
   if (!args.dryRun) {
-    written = await writeCodeConnectFile(config, cc, args.overwrite)
+    written = await writeCodeConnectFile(config, cc)
   }
 
   return {
@@ -563,6 +496,6 @@ export async function generateCodeConnectTool(
       ? `Generated Code Connect for ${analysis.name} (dry run — not written)`
       : written
         ? `Created ${cc.filePath}${!args.figmaNodeUrl ? ' — replace FIGMA_NODE_URL_HERE with your Figma component URL' : ''}`
-        : `Code Connect file already exists at ${cc.filePath} (use overwrite: true to replace)`
+        : `Preserved existing Code Connect file at ${cc.filePath}`
   }
 }

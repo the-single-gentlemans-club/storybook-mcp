@@ -72,7 +72,7 @@ describe('preflight', () => {
     expect(dupCheck!.status).toBe('pass')
   })
 
-  it('auto-removes scaffold story file when it conflicts with a generated story', async () => {
+  it('reports same-basename stories without deleting either story', async () => {
     const dir = path.join(tmpDir, 'dup-test')
     // Co-located story (tool-generated)
     const colocated = path.join(dir, 'src', 'components', 'base')
@@ -86,19 +86,16 @@ describe('preflight', () => {
       path.join(colocated, 'Button.stories.tsx'),
       `export default {}`
     )
-    fs.writeFileSync(scaffoldFile, `export default {}`)
+    const authored = `export default { title: 'Marketing/Button' }`
+    fs.writeFileSync(scaffoldFile, authored)
 
     const result = await runPreflight(dir)
     const dupCheck = result.checks.find(
       c => c.name === 'stories:duplicates:button'
     )
     expect(dupCheck).toBeDefined()
-    // Should be warn (cleaned up), not fail
     expect(dupCheck!.status).toBe('warn')
-    expect(dupCheck!.message).toContain('Removed')
-    // Scaffold file should be gone
-    expect(fs.existsSync(scaffoldFile)).toBe(false)
-    // Real story should still exist
-    expect(fs.existsSync(path.join(colocated, 'Button.stories.tsx'))).toBe(true)
+    expect(fs.readFileSync(scaffoldFile, 'utf-8')).toBe(authored)
+    expect(fs.readFileSync(path.join(colocated, 'Button.stories.tsx'), 'utf-8')).toBe('export default {}')
   })
 })

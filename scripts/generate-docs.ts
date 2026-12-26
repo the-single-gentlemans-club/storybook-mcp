@@ -32,7 +32,6 @@ const TOOL_METADATA = {
     pro: true,
     params: [
       { name: 'componentPath', type: 'string', required: true, description: 'Path to the component file' },
-      { name: 'overwrite', type: 'boolean', required: false, description: 'Replace existing test file', default: 'false' },
       { name: 'dryRun', type: 'boolean', required: false, description: 'Preview without writing to disk', default: 'false' },
     ],
   },
@@ -43,7 +42,6 @@ const TOOL_METADATA = {
     pro: true,
     params: [
       { name: 'componentPath', type: 'string', required: true, description: 'Path to the component file' },
-      { name: 'overwrite', type: 'boolean', required: false, description: 'Replace existing docs file', default: 'false' },
       { name: 'dryRun', type: 'boolean', required: false, description: 'Preview without writing to disk', default: 'false' },
     ],
   },
@@ -64,7 +62,7 @@ const TOOL_METADATA = {
       { name: 'generateStories', type: 'boolean', required: false, description: 'Generate story files', default: 'true' },
       { name: 'generateTests', type: 'boolean', required: false, description: 'Generate test files (Pro only)', default: 'true' },
       { name: 'generateDocs', type: 'boolean', required: false, description: 'Generate MDX docs (Pro only)', default: 'true' },
-      { name: 'updateExisting', type: 'boolean', required: false, description: 'Update files when components change', default: 'true' },
+      { name: 'updateExisting', type: 'boolean', required: false, description: 'Refresh only unedited, recorded generated stories', default: 'false' },
       { name: 'dryRun', type: 'boolean', required: false, description: 'Preview without writing to disk', default: 'false' },
     ],
   },
@@ -77,6 +75,7 @@ const TOOL_METADATA = {
       { name: 'generateStories', type: 'boolean', required: false, description: 'Generate story file', default: 'true' },
       { name: 'generateTests', type: 'boolean', required: false, description: 'Generate test file (Pro only)', default: 'true' },
       { name: 'generateDocs', type: 'boolean', required: false, description: 'Generate MDX docs (Pro only)', default: 'true' },
+      { name: 'updateExisting', type: 'boolean', required: false, description: 'Refresh only an unedited, recorded generated story', default: 'false' },
       { name: 'dryRun', type: 'boolean', required: false, description: 'Preview without writing to disk', default: 'false' },
     ],
   },

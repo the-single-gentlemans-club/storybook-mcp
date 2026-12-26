@@ -1,6 +1,6 @@
 {
   "name": "forgekit-storybook-mcp",
-  "version": "1.2.1",
+  "version": "1.4.0",
   "description": "Open-source (MIT) Storybook MCP — companion to the ForgeKit Nx/UI/Storybook generator suite; published unscoped because @forgekit is taken on npm",
   "author": "Rich Tillman <richtillman@gmail.com>",
   "license": "MIT",
@@ -56,7 +56,15 @@
     "vitest": "^3.2.4"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=26.15.0 <27"
+  },
+  "peerDependencies": {
+    "storybook": "^11.0.5",
+    "@storybook/react": "^11.0.5"
+  },
+  "peerDependenciesMeta": {
+    "storybook": { "optional": true },
+    "@storybook/react": { "optional": true }
   },
   "keywords": [
     "storybook",
