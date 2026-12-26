@@ -11,6 +11,7 @@ A **Model Context Protocol (MCP) server** for Storybook story generation, compon
 - MCP startup and CLI dry runs do not write project files. Run `--setup`, `--init-only`, or `--watch` to opt in to changes.
 - Sync preserves authored stories, tests, and docs. Story updates require an exact match with the last recorded generated output. Otherwise, `update_story` returns a proposal without writing.
 - Generated MDX uses Storybook 11 docs blocks. Size and variant stories keep the default component args, including required labels.
+- The MCP requires Node.js 24 or later. CI runs on Node.js 24 LTS.
 
 If an older version added a `prestorybook` script that runs `--cleanup-only`, remove that script from `package.json`. Resolve duplicate story IDs manually. This package no longer deletes stories by basename.
 
@@ -70,7 +71,7 @@ This scaffolds the `.storybook/` config directory, installs core packages, and a
 
 ### Required Packages
 
-- `node` 26.x (26.15.0 or newer)
+- Node.js 24 or later (CI runs on 24 LTS)
 - `react` ≥ 18
 - `react-dom` ≥ 18
 - `storybook` 11.x (11.0.5 or newer)
